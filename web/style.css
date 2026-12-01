@@ -113,6 +113,8 @@ body.in-view .site-foot { display: none; }
 .dlg-foot .btn-danger { margin-right: auto; }
 .edit-dlg { max-width: 540px; }
 .conflict-dlg { max-width: 480px; }
+.log-dlg { max-width: 860px; }
+.log-dlg .log { max-height: calc(100vh - 200px); min-height: 120px; }
 .list-dlg { max-width: 960px; max-height: calc(100vh - 88px); overflow: hidden; }
 .list-body { padding: 16px; overflow-y: auto; background: var(--bg); }
 .no-match { text-align: center; margin: 24px 0; }
