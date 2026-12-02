@@ -51,6 +51,8 @@ const PAGE_TTL = 10 * 60_000;
 
 async function serviceStatus(s) {
   const res = await probe(s.url, { timeout: 1500, tries: 2 });
+  // Down: forget what its page said, so it is read again once it is back (maybe with new headers)
+  if (!res.ok) pageCache.delete(s.url);
   let page = pageCache.get(s.url);
   if (res.ok && (!page || Date.now() - page.at > PAGE_TTL)) {
     const full = await probe(s.url, { timeout: 2500, wantBody: true });
@@ -150,6 +152,7 @@ async function api(req, res, url) {
     }
     if (action === 'start' && m === 'POST') {
       const body = await readBody(req);
+      pageCache.delete(store.get(id)?.url); // a restart may change its icon or framing
       const r = await runner.start(id, { stopOwner: !!body.stopOwner });
       if (r.conflict) return send(res, 409, r);
       if (r.error) return send(res, 400, r);
