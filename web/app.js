@@ -389,7 +389,9 @@ async function updateCmdBox() {
     return;
   }
   const cur = field('cmd').value.trim();
-  chips.innerHTML = cmds.length ? `<span class="small">${esc(tr('pkgCmds'))}</span>${cmds.map((c) => `<button type="button" class="chip${c === cur ? ' on' : ''}" data-cmd="${esc(c)}">${esc(c)}</button>`).join('')}` : '';
+  modal.staticCmd = data.static || '';
+  chips.innerHTML = (cmds.length ? `<span class="small">${esc(tr('pkgCmds'))}</span>${cmds.map((c) => `<button type="button" class="chip${c === cur ? ' on' : ''}" data-cmd="${esc(c)}">${esc(c)}</button>`).join('')}` : '')
+    + (modal.staticCmd ? `<button type="button" class="chip${cur.startsWith(modal.staticCmd) ? ' on' : ''}" data-static="1" title="${esc(tr('staticHint'))}">${esc(tr('staticCmd'))}</button>` : '');
 }
 
 async function updateGuess() {
@@ -565,6 +567,12 @@ document.addEventListener('click', async (e) => {
   if (d.start) { if (modal?.type === 'list') closeModal(); return start(d.start); }
   if (d.stop) return stop(d.stop);
   if (d.cmd !== undefined && t.classList.contains('chip')) { field('cmd').value = d.cmd; return updateCmdBox(); }
+  if (d.static && modal?.staticCmd) {
+    // Serves the folder as plain files on the address's port (8000 when there is no address yet).
+    if (!field('url').value.trim()) { field('url').value = 'http://127.0.0.1:8000'; updateDup(); }
+    field('cmd').value = `${modal.staticCmd} ${portOf(field('url').value.trim()) || 8000}`;
+    return updateCmdBox();
+  }
   if (d.pick !== undefined) {
     const p = modal.scan[Number(d.pick)];
     if (!field('name').value.trim() && p.title) field('name').value = p.title;

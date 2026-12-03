@@ -25,6 +25,15 @@ docket reads the listening ports from the OS (`netstat` on Windows, `lsof` on ma
 - After starting, docket checks which ports the process actually opened, and offers to fix the address if it is different.
 - If the process exits before its port opens, docket shows the exit code and the end of its output.
 
+### Serving a folder of plain files
+
+A folder with no server of its own (HTML pages, PDFs, a single-page tool) can still be a service. Enter the folder and press **Serve as static files**: the start command becomes `node "<docket>/server/static.js" <port>`, with the port of the address (8000 if there is none yet). It is a small read-only file server:
+
+- It listens on `127.0.0.1` and answers only requests addressed to `127.0.0.1:<port>` or `localhost:<port>`.
+- It serves files inside the folder only: hidden files and folders (`.git`, `.env`) and links that lead outside are never served.
+- A folder shows its `index.html`, or else a plain list of its files.
+- Pages in the folder run their scripts on their own address, not docket's, so they can't reach docket's API.
+
 ### Stopping a server
 
 - A server docket started is stopped by its PID. Those keep running when docket itself stops, and the next docket picks them up again by PID and process start time; a PID that now belongs to another process (after a reboot) is forgotten, never stopped.

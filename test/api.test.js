@@ -218,7 +218,9 @@ test('missing folder and command are refused before starting', async () => {
   assert.equal((await call(`/api/services/${s.id}/start`, { method: 'POST', body: {} })).data.error, 'no_command');
   await call(`/api/services/${s.id}`, { method: 'PUT', body: { name: 'F', url: 'http://127.0.0.1:1', folder: path.join(FIX, 'nope'), cmd: 'x' } });
   assert.equal((await call(`/api/services/${s.id}/start`, { method: 'POST', body: {} })).data.error, 'no_folder');
-  assert.equal((await call(`/api/commands?folder=${encodeURIComponent(ROOT)}`)).data.commands[0], 'npm start');
+  const cmds = (await call(`/api/commands?folder=${encodeURIComponent(ROOT)}`)).data;
+  assert.equal(cmds.commands[0], 'npm start');
+  assert.equal(cmds.static, `node "${path.join(ROOT, 'server', 'static.js')}"`);
 });
 
 test('an error page does not stick as the service icon', async () => {

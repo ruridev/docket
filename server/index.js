@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { DATA_DIR, LOG_DIR, WEB_DIR, portFromArgs } from './paths.js';
+import { ROOT, DATA_DIR, LOG_DIR, WEB_DIR, portFromArgs } from './paths.js';
 import { Store, validateService, portOf } from './store.js';
 import { Runner } from './runner.js';
 import { probe, iconOf, blocksFraming } from './page.js';
@@ -104,6 +104,11 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
+// The command that serves a folder of plain files (server/static.js); the port is added by the page.
+// Left out if docket's own path has characters a shell would read.
+const STATIC_FILE = path.join(ROOT, 'server', 'static.js');
+const STATIC_CMD = /["%$`!]/.test(STATIC_FILE) ? '' : `node "${STATIC_FILE}"`;
+
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -195,7 +200,7 @@ async function api(req, res, url) {
   if (parts[0] === 'commands' && m === 'GET') {
     const folder = url.searchParams.get('folder') || '';
     if (!path.isAbsolute(folder)) return send(res, 200, { exists: false, commands: [] });
-    return send(res, 200, folderCommands(folder));
+    return send(res, 200, { ...folderCommands(folder), static: STATIC_CMD });
   }
 
   return send(res, 404, { error: 'not_found' });
