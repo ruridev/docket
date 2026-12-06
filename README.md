@@ -11,7 +11,7 @@ docket is one page for the web tools you run on your own PC. Register a local we
 - **Find** the web servers already running on your PC, and fill in their folder and start command for you.
 - **Watch ports**: see what is running, what is not responding, and which program holds a port before you start something on it.
 
-It works with any local web app, such as a Vite dev server or a Python app.
+It works with any local web app, such as a Vite dev server or a Python app. docket also comes as a desktop app (Electron) that starts the server for you and opens even the tools a browser cannot embed: see [docs/setup.md](docs/setup.md#desktop-app).
 
 ## Getting started
 

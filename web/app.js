@@ -17,6 +17,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 let services = [];
 let modal = null; // { type: 'list' | 'edit' | 'settings' | 'conflict', ... }
 const frames = new Map(); // id -> { el, src, wasUp }
+// In the desktop app (desktop/) tools open in webviews, which open even the tools that forbid framing.
+const DESKTOP = !!window.docketDesktop?.webview;
 const logs = new Map(); // id -> text
 let pollTimer = 0;
 
@@ -119,7 +121,8 @@ const SYS_ICONS = [
 ];
 let selected = '';
 
-// Icon places and folders, kept by the server (/api/desktop) so every browser shows the same desktop. Icon ids: a service id, "sys:<name>" or "folder:<id>".
+// Icon places and folders, kept by the server (/api/desktop) so every browser and the desktop app
+// show the same desktop. Icon ids: a service id, "sys:<name>" or "folder:<id>".
 let layout = { cells: {}, folders: [] };
 let layoutLoaded = false;
 const CELL_W = 118;
@@ -568,7 +571,7 @@ function renderWinBody(s, el) {
     <button class="btn btn-primary" type="button" data-moved-use="${s.id}">${esc(tr('useActual', { got: r.movedTo }))}</button>
     <button class="btn" type="button" data-moved-keep="${s.id}">${esc(tr('keep'))}</button></div>` : '');
 
-  const showFrame = isLive(s) && s.framable;
+  const showFrame = isLive(s) && (s.framable || DESKTOP);
   const f = frames.get(s.id);
   if (!isLive(s) && f) f.wasUp = false;
   if (showFrame) ensureFrame(s, $('.win-frame', el)).el.hidden = false;
@@ -653,7 +656,7 @@ document.addEventListener('pointercancel', endDrag);
 // A click inside a tool's page does not reach this page; focus moving into its frame brings the window forward.
 window.addEventListener('blur', () => setTimeout(() => {
   const f = document.activeElement;
-  if (f?.tagName === 'IFRAME') { const id = f.closest('.win')?.dataset.win; if (id && id !== activeId()) front(id); }
+  if (f?.tagName === 'IFRAME' || f?.tagName === 'WEBVIEW') { const id = f.closest('.win')?.dataset.win; if (id && id !== activeId()) front(id); }
 }));
 
 // Keep windows reachable when the browser window gets smaller.
@@ -800,12 +803,20 @@ function ensureFrame(s, box) {
   const setup = takeSetup(s);
   let f = frames.get(s.id);
   if (!f) {
-    const el = document.createElement('iframe');
-    // No top-navigation: a framed service can't move the portal page away.
-    el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+    let el;
+    if (DESKTOP) {
+      // The desktop app: a page of its own, so a tool that forbids framing opens too. Its links that
+      // open a new window go to the default browser (see desktop/main.js).
+      el = document.createElement('webview');
+      el.setAttribute('allowpopups', '');
+    } else {
+      el = document.createElement('iframe');
+      // No top-navigation: a framed service can't move the portal page away.
+      el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+      // Tell the service it may ask us to open links (see the 'docket:open' handler)
+      el.addEventListener('load', () => el.contentWindow?.postMessage({ type: 'docket:portal' }, '*'));
+    }
     el.title = s.name;
-    // Tell the service it may ask us to open links (see the 'docket:open' handler)
-    el.addEventListener('load', () => el.contentWindow?.postMessage({ type: 'docket:portal' }, '*'));
     el.src = setup || src;
     box.appendChild(el);
     f = { el, src, wasUp: true };
