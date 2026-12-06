@@ -8,7 +8,7 @@ import { parseNetstat, parseLsof } from '../server/ports.js';
 import { titleOf, iconOf, blocksFraming, probe } from '../server/page.js';
 import { validateService, portOf } from '../server/store.js';
 import { parseTasklist, simplifyCommand, guessLaunch, folderCommands, projectRoot, descendants, safeCommand, startTimeOf, stillOurs } from '../server/procs.js';
-import { serviceEnv, Runner, stoppable, isCompose } from '../server/runner.js';
+import { serviceEnv, Runner, stoppable, isCompose, setupCodeIn } from '../server/runner.js';
 import { spawn } from 'node:child_process';
 
 test('services do not inherit the portal port', () => {
@@ -148,6 +148,24 @@ test('tail reads only the end of a big log', () => {
   assert.equal(runner.tail('x', 2), 'line 19998\nline 19999');
   assert.equal(runner.tail('x', 1e6).split('\n').length < 20000, true);
   assert.equal(runner.tail('missing'), '');
+});
+
+test('setupCodeIn finds the setup link for the service port only', () => {
+  const log = '> npm start\ndocket-jobs: http://127.0.0.1:8765\nCreate the account: http://127.0.0.1:8765/?setup=a1b2c3d4e5f6\n';
+  assert.equal(setupCodeIn(log, [8765]), 'a1b2c3d4e5f6');
+  assert.equal(setupCodeIn(log, [4649]), '', 'a link for another port is not this service');
+  assert.equal(setupCodeIn('Create the account: http://localhost:4649/app/?setup=00ff00ff', [4649]), '00ff00ff');
+  assert.equal(setupCodeIn('see https://example.com:4649/?setup=abcdef12', [4649]), '', 'only a link on this PC');
+  assert.equal(setupCodeIn('no link here', [8765]), '');
+  assert.equal(setupCodeIn(`${log}Create the account: http://127.0.0.1:8765/?setup=999999aaaaaa\n`, [8765]), '999999aaaaaa', 'the last one wins');
+});
+
+test('setupCode reads the link from the start of the service log', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-'));
+  fs.writeFileSync(path.join(dir, 'x.log'), 'Create the account: http://127.0.0.1:4649/?setup=abc123abc123\n' + 'noise\n'.repeat(50000));
+  const runner = new Runner(null, dir);
+  assert.equal(runner.setupCode('x', [4649]), 'abc123abc123');
+  assert.equal(runner.setupCode('missing', [4649]), '');
 });
 
 test('probe gives up on a server that drips bytes', async () => {

@@ -43,6 +43,10 @@ A folder with no server of its own (HTML pages, PDFs, a single-page tool) can st
 
 A tool opens in a sandboxed iframe below the header (it cannot navigate the docket page away). Tools that refuse to be embedded (`X-Frame-Options` or CSP `frame-ancestors`) open in a new tab instead.
 
+- A tool registered as `localhost` or `127.0.0.1` is framed under the name you opened docket with. The browser counts the two names as different sites, so a tool framed under the other one could not keep its sign-in cookie, and signing in to it went back to its sign-in page.
+- For a server docket started, the log button in the header shows its output (the end of `data/logs/<id>.log`), updated while it is open.
+- A tool with its own sign-in, such as docket-jobs or docket-gits, prints a setup link with a code while it has no account (`Create the account: http://127.0.0.1:<port>/?setup=...`). When docket started it, docket finds that link in its output and opens the tool with it once, so the code is already filled in. Codes already opened are remembered in this browser, so later visits open the tool's own address.
+
 ## Data
 
 | Path | Contents |

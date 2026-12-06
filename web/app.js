@@ -62,6 +62,19 @@ function movedUrl(s) {
 }
 const isLive = (s) => s.up || (!!run(s)?.movedTo && run(s).alive);
 const effectiveUrl = (s) => (!s.up && run(s)?.movedTo ? movedUrl(s) : s.url);
+// The address a tool is framed with. localhost and 127.0.0.1 are different sites to the browser, so a
+// tool framed under the other name is a cross-site frame: its SameSite sign-in cookie is not sent and
+// signing in goes back to the sign-in page. Framed under the portal page's own name, it is same-site.
+const LOOPBACK_NAMES = /^(localhost|127\.0\.0\.1)$/;
+function frameUrl(s) {
+  const url = effectiveUrl(s);
+  try {
+    const u = new URL(url);
+    if (!LOOPBACK_NAMES.test(u.hostname) || !LOOPBACK_NAMES.test(location.hostname) || u.hostname === location.hostname) return url;
+    u.hostname = location.hostname;
+    return /\/$/.test(url) ? u.href : u.href.replace(/\/$/, '');
+  } catch { return url; }
+}
 const canStart = (s) => !!s.cmd && !isLive(s) && !(run(s)?.alive);
 // Without a start command the portal can't start it: show the button disabled, with a tooltip.
 function startBtn(s, cls, label) {
@@ -124,6 +137,9 @@ function renderHeader() {
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>` : '';
   $('#viewTools').innerHTML = s ? `
+    ${run(s) ? `<button class="icon-btn" type="button" data-log="${s.id}" aria-label="${esc(tr('showLog'))}" title="${esc(tr('showLog'))}">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 10l2 2-2 2M12 14h4"/></svg>
+    </button>` : ''}
     <button class="icon-btn" type="button" data-act="reload" aria-label="${esc(tr('reload'))}" title="${esc(tr('reload'))}">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>
     </button>
@@ -212,8 +228,32 @@ function renderHome() {
 }
 
 // ---------- service view ----------
+// A tool with a sign-in prints a setup link with a code when it has no account yet (the server finds it
+// in the log as s.setup). Its page is opened once with that link, so the code is filled in; the codes
+// already used are kept in this browser, so a later reload opens the tool's own address.
+const SETUP_KEY = 'docket-portal-setup-used';
+const setupUsed = new Set((() => { try { return JSON.parse(localStorage.getItem(SETUP_KEY)) || []; } catch { return []; } })());
+
+function setupLink(s) {
+  if (!s.setup || setupUsed.has(s.setup)) return '';
+  try {
+    const u = new URL(frameUrl(s));
+    u.searchParams.set('setup', s.setup);
+    return u.href;
+  } catch { return ''; }
+}
+
+function takeSetup(s) {
+  const link = setupLink(s);
+  if (!link) return '';
+  setupUsed.add(s.setup);
+  try { localStorage.setItem(SETUP_KEY, JSON.stringify([...setupUsed].slice(-20))); } catch { /* ignore */ }
+  return link;
+}
+
 function ensureFrame(s) {
-  const src = effectiveUrl(s);
+  const src = frameUrl(s);
+  const setup = takeSetup(s);
   let f = frames.get(s.id);
   if (!f) {
     const el = document.createElement('iframe');
@@ -222,13 +262,13 @@ function ensureFrame(s) {
     el.title = s.name;
     // Tell the service it may ask us to open links (see the 'docket:open' handler)
     el.addEventListener('load', () => el.contentWindow?.postMessage({ type: 'docket:portal' }, '*'));
-    el.src = src;
+    el.src = setup || src;
     $('#frames').appendChild(el);
     f = { el, src, wasUp: true };
     frames.set(s.id, f);
-  } else if (f.src !== src || !f.wasUp) {
-    // Address changed, or the server came back: load it again.
-    f.el.src = src;
+  } else if (setup || f.src !== src || !f.wasUp) {
+    // A new setup link, the address changed, or the server came back: load it again.
+    f.el.src = setup || src;
     f.src = src;
     f.wasUp = true;
   }
@@ -272,7 +312,7 @@ function renderView() {
   let box;
   if (isLive(s)) {
     box = `<h2>${esc(s.name)}</h2><p>${esc(tr('frameBlocked', { name: s.name }))}</p>
-      <a class="btn btn-primary" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
+      <a class="btn btn-primary" href="${esc(setupLink(s) || effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
   } else if (isStarting(s)) {
     box = `<h2>${esc(tr('startingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>
       <pre class="log">${esc(logs.get(s.id) || `> ${s.cmd}`)}</pre>
@@ -519,6 +559,35 @@ function openConflict(id, c) {
       </div></div></section></div>`;
 }
 
+// --- output of a server the portal started ---
+function renderLog() {
+  const s = svc(modal.id);
+  const prev = $('#modal .log');
+  // Stay at the end while new lines come in, unless the reader scrolled up.
+  const atEnd = !prev || prev.scrollHeight - prev.scrollTop - prev.clientHeight < 8;
+  const scroll = prev ? prev.scrollTop : 0;
+  $('#modal').innerHTML = `<div class="overlay" data-overlay><section class="dlg log-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('logTitle', { name: s ? s.name : '' }))}">
+    <div class="dlg-head"><h2>${esc(tr('logTitle', { name: s ? s.name : '' }))}</h2><span class="grow"></span>
+      <button class="icon-btn" type="button" data-act="close" aria-label="${esc(tr('close'))}">${closeIcon}</button></div>
+    <div class="dlg-body"><pre class="log">${esc(modal.text == null ? '…' : modal.text || tr('logEmpty'))}</pre></div></section></div>`;
+  const box = $('#modal .log');
+  box.scrollTop = atEnd ? box.scrollHeight : scroll;
+}
+
+async function loadLog() {
+  const id = modal.id;
+  const r = await api(`/api/services/${id}/log?lines=400`);
+  if (modal?.type !== 'log' || modal.id !== id || !r.ok || r.data.log === modal.text) return;
+  modal.text = r.data.log;
+  renderLog();
+}
+
+function openLog(id) {
+  modal = { type: 'log', id, text: null };
+  renderLog();
+  loadLog();
+}
+
 // ---------- actions ----------
 async function start(id, opts = {}) {
   const res = await api(`/api/services/${id}/start`, { method: 'POST', body: opts });
@@ -566,6 +635,7 @@ document.addEventListener('click', async (e) => {
   if (d.edit) return openEdit(d.edit);
   if (d.start) { if (modal?.type === 'list') closeModal(); return start(d.start); }
   if (d.stop) return stop(d.stop);
+  if (d.log) return openLog(d.log);
   if (d.cmd !== undefined && t.classList.contains('chip')) { field('cmd').value = d.cmd; return updateCmdBox(); }
   if (d.static && modal?.staticCmd) {
     // Serves the folder as plain files on the address's port (8000 when there is no address yet).
@@ -644,6 +714,7 @@ async function refresh() {
       if (r.ok) logs.set(s.id, r.data.log);
     }));
     render();
+    if (modal?.type === 'log') loadLog();
   } catch { /* the portal server is down; try again */ }
   pollTimer = setTimeout(refresh, services.some(isStarting) ? 1000 : 4000);
 }

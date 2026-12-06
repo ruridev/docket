@@ -61,7 +61,10 @@ async function serviceStatus(s) {
       pageCache.set(s.url, page);
     }
   }
-  return { ...s, port: portOf(s.url), up: res.ok, icon: page?.icon || '', framable: page ? page.framable : true, run: runner.info(s.id) };
+  const run = runner.info(s.id);
+  // The setup link a tool printed when it started (see Runner.setupCode): only for a process this portal runs now
+  const setup = run && run.alive && run.phase !== 'failed' ? runner.setupCode(s.id, [portOf(s.url), run.movedTo].filter(Boolean)) : '';
+  return { ...s, port: portOf(s.url), up: res.ok, icon: page?.icon || '', framable: page ? page.framable : true, run, setup };
 }
 
 // ---------- HTTP plumbing ----------
