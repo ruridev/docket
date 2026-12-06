@@ -41,10 +41,14 @@ A folder with no server of its own (HTML pages, PDFs, a single-page tool) can st
 
 ### Opening a tool
 
-A tool opens in a sandboxed iframe below the header (it cannot navigate the docket page away). Tools that refuse to be embedded (`X-Frame-Options` or CSP `frame-ancestors`) open in a new tab instead.
+docket shows a desktop: each registered tool is an icon, with a dot for its state (running, starting, not responding). Double-click an icon, or select it and press Enter, to open the tool in a window. Right-click an icon to start, stop, edit or open it in a new tab. Windows can be moved by their title bar, resized from any edge, maximized and minimized to the taskbar at the bottom. The open windows and their places are remembered in this browser. The picture of an icon is the tool's own icon, or one of the pixel pictures you can pick when editing the tool. docket keeps a copy of a tool's own icon, so it still shows while the tool is stopped.
+
+Drag an icon to move it to another place on the desktop; dropped on another icon, the two trade places. Right-click the empty desktop to make a new folder or to arrange the icons again. Drop an icon on a folder, or into an open folder window, to put it in the folder, and drag it out of the window to put it back on the desktop. Deleting a folder puts its icons back on the desktop. Icon places and folders are kept by docket, so every browser shows the same desktop.
+
+In a browser a tool opens in a sandboxed iframe (it cannot navigate the docket page away). Tools that refuse to be embedded (`X-Frame-Options` or CSP `frame-ancestors`) show a button to open them in a new tab instead.
 
 - A tool registered as `localhost` or `127.0.0.1` is framed under the name you opened docket with. The browser counts the two names as different sites, so a tool framed under the other one could not keep its sign-in cookie, and signing in to it went back to its sign-in page.
-- For a server docket started, the log button in the header shows its output (the end of `data/logs/<id>.log`), updated while it is open.
+- For a server docket started, the log button in its window's title bar shows its output (the end of `data/logs/<id>.log`), updated while it is open.
 - A tool with its own sign-in, such as docket-jobs or docket-gits, prints a setup link with a code while it has no account (`Create the account: http://127.0.0.1:<port>/?setup=...`). When docket started it, docket finds that link in its output and opens the tool with it once, so the code is already filled in. Codes already opened are remembered in this browser, so later visits open the tool's own address.
 
 ## Data
@@ -55,5 +59,7 @@ A tool opens in a sandboxed iframe below the header (it cannot navigate the dock
 | `data/services.json` | Registered services |
 | `data/state.json` | PID and state of each server docket started |
 | `data/logs/<id>.log` | Output of a server docket started, rewritten on each start |
+| `data/desktop.json` | Places of the desktop icons, and the folders |
+| `data/icons.json` | A copy of each tool's own icon |
 
-Theme and language are saved in the browser only.
+Theme, language and the open windows are saved in the browser only.

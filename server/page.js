@@ -66,6 +66,38 @@ export function iconOf(html, pageUrl) {
   try { return new URL('/favicon.ico', pageUrl).href; } catch { return ''; }
 }
 
+const IMAGE_TYPES = /^image\/(png|x-icon|vnd\.microsoft\.icon|svg\+xml|gif|jpeg|webp|avif)$/;
+const ICON_MAX = 100 * 1024;
+
+/**
+ * Reads an icon image and returns it as a data: URL ('' when it is not a small image). The portal
+ * keeps it, so a tool's icon still shows while the tool is stopped.
+ */
+export function fetchImage(url, { timeout = 2500 } = {}) {
+  if (/^data:image\//i.test(url)) return Promise.resolve(url.length <= ICON_MAX * 1.4 ? url : '');
+  return new Promise((done) => {
+    let u;
+    try { u = new URL(url); } catch { return done(''); }
+    if (!/^https?:$/.test(u.protocol)) return done('');
+    let deadline;
+    const finish = (v) => { clearTimeout(deadline); done(v); };
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.get(u, { timeout, rejectUnauthorized: false, headers: { accept: 'image/*' } }, (res) => {
+      let type = String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (!type && /\.ico$/i.test(u.pathname)) type = 'image/x-icon';
+      if (res.statusCode !== 200 || !IMAGE_TYPES.test(type)) { res.destroy(); return finish(''); }
+      const parts = [];
+      let size = 0;
+      res.on('data', (c) => { size += c.length; if (size > ICON_MAX) { res.destroy(); return finish(''); } parts.push(c); });
+      res.on('end', () => finish(size ? `data:${type};base64,${Buffer.concat(parts).toString('base64')}` : ''));
+      res.on('error', () => finish(''));
+    });
+    deadline = setTimeout(() => { req.destroy(); finish(''); }, timeout);
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => finish(''));
+  });
+}
+
 /** True when the page forbids being shown inside another page (iframe). */
 export function blocksFraming(headers = {}) {
   const xfo = String(headers['x-frame-options'] || '').toLowerCase();

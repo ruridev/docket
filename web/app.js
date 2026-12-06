@@ -15,7 +15,6 @@ const $ = (sel, root = document) => root.querySelector(sel);
 
 // ---------- state ----------
 let services = [];
-let view = 'home';
 let modal = null; // { type: 'list' | 'edit' | 'settings' | 'conflict', ... }
 const frames = new Map(); // id -> { el, src, wasUp }
 const logs = new Map(); // id -> text
@@ -94,7 +93,9 @@ function statusOf(s) {
   return { cls: '', label: tr('down') };
 }
 
+// The picture picked for the service, else its own favicon, else its first letter.
 function iconHtml(s) {
+  if (s.glyph && window.docketGlyphs.has(s.glyph)) return `<span class="svc-icon pix">${window.docketGlyphs.svg(s.glyph)}</span>`;
   const letter = esc((s.name.replace(/^docket-/, '')[0] || '?').toUpperCase());
   const fallback = `<span class="svc-icon" style="background:${tintOf(s.name)}">${letter}</span>`;
   if (!s.icon) return fallback;
@@ -110,124 +111,666 @@ document.addEventListener('error', (e) => {
   box.textContent = img.dataset.fallback;
 }, true);
 
-// ---------- header ----------
-function renderHeader() {
-  const up = services.filter(isLive).length;
-  const down = services.length - up;
-  $('#brand').setAttribute('aria-label', tr('home'));
-  $('#addBtn').setAttribute('aria-label', tr('register'));
-  $('#addBtn').title = tr('register');
-  $('#settingsBtn').setAttribute('aria-label', tr('settings'));
-  $('#settingsBtn').title = tr('settings');
-  $('#counts').innerHTML = `
-    <button class="count" type="button" data-list="up" aria-label="${esc(tr('up'))} ${up}"><span class="dot up"></span><span class="lbl">${esc(tr('up'))}</span> <strong>${up}</strong></button>
-    <button class="count" type="button" data-list="down" aria-label="${esc(tr('down'))} ${down}"><span class="dot"></span><span class="lbl">${esc(tr('down'))}</span> <strong>${down}</strong></button>`;
-  const s = svc(view);
-  document.body.classList.toggle('in-view', !!s);
-  if (!s) document.body.classList.remove('hdr-open');
-  $('#fab').hidden = !s;
-  $('#fab').setAttribute('aria-expanded', String(document.body.classList.contains('hdr-open')));
-  $('#fab').innerHTML = s ? `${$('#brand .logo').outerHTML}<span class="dot ${statusOf(s).cls}"></span>` : '';
-  placeFab();
-  $('#current').innerHTML = s ? `
-    <button class="count" type="button" data-list="all" title="${esc(tr('switchTitle'))}">
-      <span class="dot ${statusOf(s).cls}"></span>
-      <span class="cur-name">${esc(s.name)}</span>
-      <span class="mono small muted cur-url">${esc(effectiveUrl(s))}</span>
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-    </button>` : '';
-  $('#viewTools').innerHTML = s ? `
-    ${run(s) ? `<button class="icon-btn" type="button" data-log="${s.id}" aria-label="${esc(tr('showLog'))}" title="${esc(tr('showLog'))}">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 10l2 2-2 2M12 14h4"/></svg>
-    </button>` : ''}
-    <button class="icon-btn" type="button" data-act="reload" aria-label="${esc(tr('reload'))}" title="${esc(tr('reload'))}">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>
-    </button>
-    <a class="icon-btn" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener" aria-label="${esc(tr('openNewTab'))}" title="${esc(tr('openNewTab'))}">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
-    </a>
-    <span class="sep"></span>` : '';
+// ---------- desktop ----------
+const SYS_ICONS = [
+  { id: 'add', glyph: 'add', label: () => tr('register') },
+  { id: 'list', glyph: 'list', label: () => tr('listTitle') },
+  { id: 'settings', glyph: 'gear', label: () => tr('settings') },
+];
+let selected = '';
+
+// Icon places and folders, kept by the server (/api/desktop) so every browser shows the same desktop. Icon ids: a service id, "sys:<name>" or "folder:<id>".
+let layout = { cells: {}, folders: [] };
+let layoutLoaded = false;
+const CELL_W = 118;
+const CELL_H = 108;
+const folderOf = (id) => (id.startsWith('folder:') && layout.folders.find((f) => f.id === id.slice(7))) || null;
+const folderHolding = (id) => layout.folders.find((f) => f.items.includes(id)) || null;
+const allIconIds = () => [...services.map((s) => s.id), ...SYS_ICONS.map((i) => `sys:${i.id}`), ...layout.folders.map((f) => `folder:${f.id}`)];
+const deskIconIds = () => { const inside = new Set(layout.folders.flatMap((f) => f.items)); return allIconIds().filter((id) => !inside.has(id)); };
+
+async function loadLayout() {
+  const r = await api('/api/desktop');
+  if (r.ok && r.data.desktop) layout = r.data.desktop;
+  layoutLoaded = true;
 }
 
-// ---------- floating button: drag to move, position kept in this browser ----------
-// Stored as 0..1 of the free space so it stays on screen when the window is resized.
-const FAB_KEY = 'docket-portal-fab';
-let fabPos = (() => { try { return JSON.parse(localStorage.getItem(FAB_KEY)); } catch { return null; } })();
-let fabDrag = null;
-let fabMoved = false;
-
-function placeFab() {
-  const f = $('#fab');
-  if (!fabPos || f.hidden) return;
-  Object.assign(f.style, {
-    left: `${Math.round(fabPos.x * (innerWidth - f.offsetWidth))}px`,
-    top: `${Math.round(fabPos.y * (innerHeight - f.offsetHeight))}px`,
-    bottom: 'auto',
-    transform: 'none',
-  });
+let layoutTimer = 0;
+function saveLayout() {
+  // Forget removed services and folders before saving.
+  const ids = new Set(allIconIds());
+  for (const id of Object.keys(layout.cells)) if (!ids.has(id)) delete layout.cells[id];
+  for (const f of layout.folders) f.items = f.items.filter((i) => ids.has(i) && !i.startsWith('folder:'));
+  clearTimeout(layoutTimer);
+  layoutTimer = setTimeout(() => api('/api/desktop', { method: 'PUT', body: layout }), 250);
 }
 
-$('#fab').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  const f = e.currentTarget;
-  const r = f.getBoundingClientRect();
-  fabDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top, x0: e.clientX, y0: e.clientY };
-  fabMoved = false;
-  f.setPointerCapture(e.pointerId); // keeps the drag going over the service iframe
-});
-$('#fab').addEventListener('pointermove', (e) => {
-  if (!fabDrag) return;
-  if (!fabMoved && Math.hypot(e.clientX - fabDrag.x0, e.clientY - fabDrag.y0) < 4) return;
-  fabMoved = true;
-  const f = e.currentTarget;
-  const clamp = (v) => Math.min(1, Math.max(0, v));
-  fabPos = {
-    x: clamp((e.clientX - fabDrag.dx) / (innerWidth - f.offsetWidth)),
-    y: clamp((e.clientY - fabDrag.dy) / (innerHeight - f.offsetHeight)),
-  };
-  placeFab();
-});
-$('#fab').addEventListener('pointerup', () => {
-  if (fabDrag && fabMoved) try { localStorage.setItem(FAB_KEY, JSON.stringify(fabPos)); } catch { /* ignore */ }
-  fabDrag = null;
-});
-window.addEventListener('resize', placeFab);
-
-// ---------- home ----------
-const editIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
-
-// A service card on the home page (with address and edit button) or in the list dialog.
-function cardHtml(s, onHome) {
+// What an icon shows: its picture, its name and (for a service) the state dot.
+function iconParts(id) {
+  const f = folderOf(id);
+  if (f) return { pic: window.docketGlyphs.svg('folder'), label: f.name };
+  const sys = SYS_ICONS.find((i) => `sys:${i.id}` === id);
+  if (sys) return { pic: window.docketGlyphs.svg(sys.glyph), label: sys.label() };
+  const s = svc(id);
+  if (!s) return null;
   const st = statusOf(s);
-  const stop = canStop(s) ? `<button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button>` : '';
-  return `<article class="card${!onHome && view === s.id ? ' cur' : ''}">
-    <div class="card-head">${iconHtml(s)}
-      <div><h3 title="${esc(s.name)}">${esc(s.name)}</h3>${onHome ? `<span class="addr mono">${esc(s.url)}</span>` : ''}</div>
-      <span class="pill ${st.cls}">${esc(st.label)}</span></div>
-    <p>${esc(s.desc || tr('noDesc'))}</p>
-    <div class="actions">
-      <button class="btn btn-primary" type="button" data-open="${s.id}">${esc(tr('open'))}</button>
-      ${startBtn(s, '', tr('run'))}
-      <a class="btn" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('newTab'))}</a>
-      ${onHome ? `<span class="grow"></span>${stop}<button class="icon-btn" type="button" data-edit="${s.id}" aria-label="${esc(tr('edit'))}" title="${esc(tr('edit'))}">${editIcon}</button>` : stop && `<span class="grow"></span>${stop}`}
-    </div></article>`;
+  return { pic: iconHtml(s), label: s.name, extra: `<span class="dicon-dot dot ${st.cls}" title="${esc(st.label)}"></span>` };
 }
 
-function renderHome() {
-  const up = services.filter(isLive).length;
-  if (!services.length) {
-    $('#home').innerHTML = `<div class="home-inner"><div class="empty">
-      <h1>${esc(tr('emptyTitle'))}</h1>
-      <span>${esc(tr('emptyText'))}</span>
-      <button class="btn btn-primary" type="button" data-act="add">+ ${esc(tr('register'))}</button></div></div>`;
-    return;
+function deskIcon(id) {
+  const p = iconParts(id);
+  if (!p) return '';
+  const s = svc(id);
+  return `<button class="dicon${selected === id ? ' sel' : ''}${s && !isLive(s) ? ' stopped' : ''}" type="button" role="option" aria-selected="${selected === id}" data-icon="${esc(id)}" title="${esc(p.label)}">
+    <span class="dicon-pic">${p.pic}${p.extra || ''}</span><span class="dicon-lbl">${esc(p.label)}</span></button>`;
+}
+
+function gridSize() {
+  const r = $('#icons').getBoundingClientRect();
+  return { cols: Math.max(1, Math.floor((r.width + 6) / CELL_W)), rows: Math.max(1, Math.floor((r.height + 4) / CELL_H)) };
+}
+
+// The cell of each desktop icon: its saved cell when that is on screen and free, else the first free
+// cell, top to bottom and then left to right.
+function placeIcons(ids) {
+  const { cols, rows } = gridSize();
+  const taken = new Set();
+  const at = {};
+  const key = (c) => `${c.c},${c.r}`;
+  for (const id of ids) {
+    const c = layout.cells[id];
+    if (c && c.c < cols && c.r < rows && !taken.has(key(c))) { at[id] = { c: c.c, r: c.r }; taken.add(key(c)); }
   }
-  $('#home').innerHTML = `<div class="home-inner">
-    <div class="home-title"><h1>${esc(tr('homeTitle'))}</h1><span class="muted">${esc(tr('summary', { n: services.length, up }))}</span></div>
-    <div class="grid">${services.map((s) => cardHtml(s, true)).join('')}</div></div>`;
+  let k = 0;
+  for (const id of ids) {
+    if (at[id]) continue;
+    while (taken.has(`${Math.floor(k / rows)},${k % rows}`)) k++;
+    at[id] = { c: Math.floor(k / rows), r: k % rows };
+    taken.add(key(at[id]));
+  }
+  return at;
 }
 
-// ---------- service view ----------
+function renderDesk() {
+  if (iconDrag?.moved) return; // the poll waits until the icon is dropped
+  const ids = deskIconIds();
+  const at = placeIcons(ids);
+  setHtml($('#icons'), ids.map(deskIcon).join(''));
+  for (const b of $('#icons').children) {
+    const c = at[b.dataset.icon];
+    if (c) { b.style.left = `${c.c * CELL_W}px`; b.style.top = `${c.r * CELL_H}px`; }
+  }
+  $('#icons').setAttribute('aria-label', tr('desktop'));
+  let empty = $('#deskEmpty');
+  if (!services.length && !empty) {
+    empty = document.createElement('div');
+    empty.id = 'deskEmpty';
+    empty.className = 'desk-empty';
+    $('#desk').appendChild(empty);
+  }
+  if (empty && services.length) empty.remove();
+  else if (empty) setHtml(empty, `<h1>${esc(tr('emptyTitle'))}</h1><span>${esc(tr('emptyText'))}</span>
+    <button class="btn btn-primary" type="button" data-act="add">+ ${esc(tr('register'))}</button>`);
+}
+
+// --- moving icons and folders ---
+// Fixes the cells of the icons now on the desktop, so moving one icon does not move the others.
+function pinDesk() {
+  const at = placeIcons(deskIconIds());
+  for (const [id, c] of Object.entries(at)) layout.cells[id] = c;
+  return at;
+}
+
+function moveToCell(id, c, r) {
+  const at = pinDesk();
+  const from = folderHolding(id);
+  if (from) from.items = from.items.filter((i) => i !== id);
+  const occupant = Object.keys(at).find((k) => k !== id && at[k].c === c && at[k].r === r);
+  if (occupant && !from) layout.cells[occupant] = at[id]; // swap places
+  if (occupant && from) delete layout.cells[id]; // out of a folder onto a taken cell: the first free cell
+  else layout.cells[id] = { c, r };
+  saveLayout();
+  render();
+}
+
+// Puts an icon in a folder (before the icon `before`, when given).
+function moveToFolder(id, fid, before = '') {
+  const f = layout.folders.find((x) => x.id === fid);
+  if (!f || id.startsWith('folder:')) return;
+  pinDesk();
+  for (const x of layout.folders) x.items = x.items.filter((i) => i !== id);
+  const at = before ? f.items.indexOf(before) : -1;
+  if (at >= 0) f.items.splice(at, 0, id); else f.items.push(id);
+  delete layout.cells[id];
+  saveLayout();
+  render();
+}
+
+function moveOut(id) {
+  const f = folderHolding(id);
+  if (!f) return;
+  pinDesk();
+  f.items = f.items.filter((i) => i !== id);
+  delete layout.cells[id];
+  saveLayout();
+  render();
+}
+
+function newFolder(cell) {
+  const base = tr('newFolder');
+  const names = new Set(layout.folders.map((f) => f.name));
+  let name = base;
+  for (let n = 2; names.has(name); n++) name = `${base} (${n})`;
+  const id = Math.random().toString(36).slice(2, 10);
+  const at = pinDesk();
+  layout.folders.push({ id, name, items: [] });
+  const free = cell && !Object.values(at).some((c) => c.c === cell.c && c.r === cell.r);
+  if (free) layout.cells[`folder:${id}`] = cell;
+  saveLayout();
+  render();
+  openFolderName(id);
+}
+
+function deleteFolder(fid) {
+  const id = `folder:${fid}`;
+  pinDesk();
+  layout.folders = layout.folders.filter((f) => f.id !== fid);
+  delete layout.cells[id];
+  if (wins[id]) closeWin(id);
+  saveLayout();
+  render();
+}
+
+function arrangeIcons() {
+  layout.cells = {};
+  saveLayout();
+  render();
+}
+
+function openFolderName(fid) {
+  const f = layout.folders.find((x) => x.id === fid);
+  if (!f) return;
+  modal = { type: 'folder', id: fid };
+  $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg folder-dlg" id="folderForm" novalidate>
+    <div class="dlg-head"><h2>${esc(tr('folderName'))}</h2><span class="grow"></span>
+      <button class="icon-btn" type="button" data-act="close" aria-label="${esc(tr('close'))}">${closeIcon}</button></div>
+    <div class="dlg-body">
+      <label class="field">${esc(tr('fName'))}<input name="name" value="${esc(f.name)}" maxlength="64" autocomplete="off"></label>
+      <div class="dlg-foot"><button class="btn" type="button" data-act="close">${esc(tr('cancel'))}</button>
+        <button class="btn btn-primary" type="submit">${esc(tr('save'))}</button></div>
+    </div></form></div>`;
+  const input = $('#folderForm').elements.name;
+  input.focus();
+  input.select();
+}
+
+function saveFolderName(e) {
+  e.preventDefault();
+  const f = layout.folders.find((x) => x.id === modal.id);
+  const name = $('#folderForm').elements.name.value.trim().slice(0, 64);
+  if (f && name) { f.name = name; saveLayout(); }
+  closeModal();
+  render();
+}
+
+// Dragging an icon: a copy follows the pointer; dropped on the desktop it takes the cell under the
+// pointer (trading places with the icon there), on a folder or an open folder window it goes in.
+let iconDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const ic = e.target.closest('.dicon');
+  if (!ic || e.button !== 0) return;
+  const r = ic.getBoundingClientRect();
+  iconDrag = { id: ic.dataset.icon, el: ic, x0: e.clientX, y0: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false, ghost: null, target: null };
+  ic.setPointerCapture(e.pointerId);
+});
+document.addEventListener('pointermove', (e) => {
+  const d = iconDrag;
+  if (!d) return;
+  if (!d.moved) {
+    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+    d.moved = true;
+    d.ghost = d.el.cloneNode(true);
+    d.ghost.classList.add('ghost');
+    d.ghost.classList.remove('sel');
+    document.body.appendChild(d.ghost);
+    d.el.classList.add('lifted');
+    document.body.classList.add('dragging');
+    closeMenu();
+  }
+  d.ghost.style.left = `${e.clientX - d.dx}px`;
+  d.ghost.style.top = `${e.clientY - d.dy}px`;
+  const t = dropTarget(e.clientX, e.clientY, d);
+  if (d.target !== t?.el) { d.target?.classList.remove('drop-on'); d.target = t?.el || null; d.target?.classList.add('drop-on'); }
+});
+
+// What lies under the pointer: a folder icon, an icon in a folder window, a window, or the desktop.
+function dropTarget(x, y, d) {
+  for (const h of document.elementsFromPoint(x, y)) {
+    if (h === d.el || d.el.contains(h)) continue;
+    const ic = h.closest('.dicon');
+    const win = h.closest('.win');
+    if (ic && folderOf(ic.dataset.icon) && !d.id.startsWith('folder:')) return { el: ic, folder: ic.dataset.icon.slice(7) };
+    if (win) {
+      const fid = win.dataset.win.startsWith('folder:') ? win.dataset.win.slice(7) : '';
+      if (fid && !d.id.startsWith('folder:')) return { el: win, folder: fid, before: ic?.dataset.icon || '' };
+      return { el: null, blocked: true };
+    }
+    if (ic) return null; // another desktop icon: its cell
+    if (h.closest('#desk')) return null;
+  }
+  return { el: null, blocked: true };
+}
+
+function endIconDrag(e, drop) {
+  const d = iconDrag;
+  iconDrag = null;
+  if (!d?.moved) return;
+  d.ghost.remove();
+  d.el.classList.remove('lifted');
+  d.target?.classList.remove('drop-on');
+  document.body.classList.remove('dragging');
+  if (!drop) return render();
+  const t = dropTarget(e.clientX, e.clientY, d);
+  if (t?.folder) return moveToFolder(d.id, t.folder, t.before);
+  if (t?.blocked) return render();
+  const r = $('#icons').getBoundingClientRect();
+  const { cols, rows } = gridSize();
+  const c = Math.min(cols - 1, Math.max(0, Math.floor((e.clientX - r.left) / CELL_W)));
+  const row = Math.min(rows - 1, Math.max(0, Math.floor((e.clientY - r.top) / CELL_H)));
+  moveToCell(d.id, c, row);
+}
+document.addEventListener('pointerup', (e) => endIconDrag(e, true));
+document.addEventListener('pointercancel', (e) => endIconDrag(e, false));
+
+// Sets innerHTML only when it changed, so a poll does not reset focus, hover or scroll.
+function setHtml(el, html) {
+  if (el._html === html) return;
+  el.innerHTML = html;
+  el._html = html;
+}
+
+function openIcon(id) {
+  if (id.startsWith('sys:')) {
+    const what = id.slice(4);
+    if (what === 'add') return openEdit(null);
+    if (what === 'list') return openList('all');
+    return openSettings();
+  }
+  return openWin(id);
+}
+
+// ---------- windows ----------
+// Open windows and their place are kept in this browser, so a reload brings the desktop back as it was.
+const WIN_KEY = 'docket-portal-windows';
+const BAR_H = 34;
+const MIN_W = 320;
+const MIN_H = 200;
+let wins = {}; // id -> { x, y, w, h, max, min }
+let order = []; // front window last
+(() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WIN_KEY));
+    if (saved && typeof saved.wins === 'object') { wins = saved.wins; order = (saved.order || []).filter((id) => wins[id]); }
+  } catch { /* nothing saved */ }
+})();
+const winEls = new Map(); // id -> element
+const activeId = () => [...order].reverse().find((id) => wins[id] && !wins[id].min) || '';
+const saveWins = () => { try { localStorage.setItem(WIN_KEY, JSON.stringify({ wins, order })); } catch { /* ignore */ } };
+const deskRect = () => $('#desk').getBoundingClientRect();
+
+function newPlace(id) {
+  const d = deskRect();
+  const small = d.width < 760;
+  const n = order.length % 6;
+  const folder = id.startsWith('folder:');
+  const w = Math.min(folder ? 600 : 1100, Math.max(MIN_W, d.width - 300));
+  const h = Math.min(folder ? 400 : 720, Math.max(MIN_H, d.height - 100));
+  return { x: Math.min(260 + n * 28, Math.max(0, d.width - w)), y: 24 + n * 28, w, h, max: small, min: false };
+}
+
+// A window shows a service or a folder.
+const winExists = (id) => !!(svc(id) || folderOf(id));
+const winName = (id) => svc(id)?.name || folderOf(id)?.name || '';
+const winPic = (id) => (svc(id) ? iconHtml(svc(id)) : `<span class="svc-icon pix">${window.docketGlyphs.svg('folder')}</span>`);
+
+function openWin(id) {
+  if (!winExists(id)) return;
+  if (!wins[id]) wins[id] = newPlace(id);
+  closeModal();
+  front(id);
+}
+
+function front(id) {
+  if (!wins[id]) return;
+  wins[id].min = false;
+  order = [...order.filter((o) => o !== id), id];
+  saveWins();
+  render();
+}
+
+function minimize(id) {
+  if (!wins[id]) return;
+  wins[id].min = true;
+  saveWins();
+  render();
+}
+
+// Show desktop (the end of the taskbar): puts every open window away; pressed again with nothing
+// open, it brings back the windows it put away.
+let putAway = null; // ids of the windows the last press minimized
+function toggleDesktop() {
+  const open = order.filter((id) => wins[id] && !wins[id].min);
+  if (open.length) {
+    for (const id of open) wins[id].min = true;
+    putAway = open;
+  } else if (putAway) {
+    const back = putAway.filter((id) => wins[id]);
+    for (const id of back) wins[id].min = false;
+    order = [...order.filter((o) => !back.includes(o)), ...back];
+    putAway = null;
+  }
+  saveWins();
+  render();
+}
+
+function closeWin(id) {
+  delete wins[id];
+  order = order.filter((o) => o !== id);
+  winEls.get(id)?.remove();
+  winEls.delete(id);
+  frames.delete(id);
+  saveWins();
+  render();
+}
+
+const winIcon = {
+  min: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 9h8"/></svg>',
+  max: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2h8v8H2zM2 3.5h8"/></svg>',
+  restore: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4h6v6H2zM4 4V2h6v6H8"/></svg>',
+  close: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>',
+};
+const toolIcon = {
+  log: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 10l2 2-2 2M12 14h4"/></svg>',
+  reload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>',
+  tab: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+};
+
+function winEl(id) {
+  let el = winEls.get(id);
+  if (el) return el;
+  el = document.createElement('section');
+  el.className = 'win';
+  el.dataset.win = id;
+  el.setAttribute('role', 'dialog');
+  el.innerHTML = `<header class="win-bar" data-drag>
+      <span class="win-ico"></span><span class="win-title"></span><span class="win-tools"></span>
+      <button class="wbtn" type="button" data-wact="min"></button><button class="wbtn" type="button" data-wact="max"></button><button class="wbtn" type="button" data-wact="close"></button>
+    </header>
+    <div class="win-body"><div class="win-banner"></div><div class="win-frame"></div><div class="win-state"></div><div class="win-folder" hidden></div></div>
+    ${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => `<div class="rz rz-${d}" data-rz="${d}"></div>`).join('')}`;
+  $('#wins').appendChild(el);
+  winEls.set(id, el);
+  return el;
+}
+
+function placeWin(el, g, z) {
+  el.classList.toggle('max', !!g.max);
+  el.hidden = !!g.min;
+  el.style.zIndex = String(10 + z);
+  if (g.max) { el.style.left = el.style.top = el.style.width = el.style.height = ''; return; }
+  Object.assign(el.style, { left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` });
+}
+
+function renderWindows() {
+  if (layoutLoaded) for (const id of Object.keys(wins)) if (!winExists(id)) { delete wins[id]; order = order.filter((o) => o !== id); }
+  for (const [id, el] of winEls) if (!wins[id]) { el.remove(); winEls.delete(id); frames.delete(id); }
+  const act = activeId();
+  order.forEach((id, z) => {
+    if (!winExists(id)) return;
+    const s = svc(id);
+    const g = wins[id];
+    const el = winEl(id);
+    el.classList.toggle('front', id === act);
+    el.setAttribute('aria-label', winName(id));
+    placeWin(el, g, z);
+    const [bMin, bMax, bClose] = el.querySelectorAll('.wbtn');
+    setHtml(bMin, winIcon.min); bMin.title = tr('minimize'); bMin.setAttribute('aria-label', tr('minimize'));
+    setHtml(bMax, g.max ? winIcon.restore : winIcon.max); bMax.title = tr(g.max ? 'restore' : 'maximize'); bMax.setAttribute('aria-label', bMax.title);
+    setHtml(bClose, winIcon.close); bClose.title = tr('close'); bClose.setAttribute('aria-label', tr('close'));
+    if (!s) return renderFolderWin(folderOf(id), el);
+    const st = statusOf(s);
+    setHtml($('.win-ico', el), iconHtml(s));
+    setHtml($('.win-title', el), `<span class="dot ${st.cls}" title="${esc(st.label)}"></span><span class="win-name">${esc(s.name)}</span><span class="win-url mono">${esc(effectiveUrl(s))}</span>`);
+    setHtml($('.win-tools', el), `${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}
+      <button class="wtool" type="button" data-reload="${s.id}" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
+      <a class="wtool" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
+    renderWinBody(s, el);
+  });
+  document.title = act ? `${winName(act)} · docket` : 'docket';
+}
+
+// A folder window: the icons in the folder, opened and moved like those on the desktop.
+function renderFolderWin(f, el) {
+  setHtml($('.win-ico', el), winPic(`folder:${f.id}`));
+  setHtml($('.win-title', el), `<span class="win-name">${esc(f.name)}</span><span class="win-url">${esc(tr('folderCount', { n: f.items.length }))}</span>`);
+  setHtml($('.win-tools', el), '');
+  for (const part of ['.win-banner', '.win-frame', '.win-state']) $(part, el).hidden = true;
+  const box = $('.win-folder', el);
+  box.hidden = false;
+  if (iconDrag?.moved) return;
+  setHtml(box, f.items.length ? `<div class="folder-body" data-folder="${esc(f.id)}">${f.items.map(deskIcon).join('')}</div>` : `<p class="folder-empty muted">${esc(tr('folderEmpty'))}</p>`);
+}
+
+function renderWinBody(s, el) {
+  const r = run(s);
+  setHtml($('.win-banner', el), r?.movedTo ? `<div class="banner"><span class="text-warn">⚠</span>
+    <span>${esc(tr('movedText', { want: s.port, got: r.movedTo }))}</span>
+    <button class="btn btn-primary" type="button" data-moved-use="${s.id}">${esc(tr('useActual', { got: r.movedTo }))}</button>
+    <button class="btn" type="button" data-moved-keep="${s.id}">${esc(tr('keep'))}</button></div>` : '');
+
+  const showFrame = isLive(s) && s.framable;
+  const f = frames.get(s.id);
+  if (!isLive(s) && f) f.wasUp = false;
+  if (showFrame) ensureFrame(s, $('.win-frame', el)).el.hidden = false;
+  else if (f) f.el.hidden = true;
+  $('.win-frame', el).hidden = !showFrame;
+
+  const state = $('.win-state', el);
+  state.hidden = showFrame;
+  if (showFrame) { setHtml(state, ''); return; }
+  let box;
+  if (isLive(s)) {
+    box = `<h2>${esc(s.name)}</h2><p>${esc(tr('frameBlocked', { name: s.name }))}</p>
+      <a class="btn btn-primary" href="${esc(setupLink(s) || effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
+  } else if (isStarting(s)) {
+    box = `<h2>${esc(tr('startingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>
+      <pre class="log">${esc(logs.get(s.id) || `> ${s.cmd}`)}</pre>
+      <div class="actions center"><button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button></div>`;
+  } else {
+    const failed = isFailed(s);
+    box = `<span class="state-pic">${iconHtml(s)}</span>
+      <h2>${esc(tr('downTitle', { name: s.name }))}</h2>
+      <p>${esc(tr('cannotConnect', { url: s.url }))} ${esc(s.cmd ? tr('downCmd') : tr('downNoCmd'))}</p>
+      ${failed ? `<div class="fail-box">
+        <span class="small text-danger">${esc(tr('failedText', { code: r.exitCode ?? '?' }))}</span>
+        <pre class="log">${esc(logs.get(s.id) || '')}</pre></div>` : ''}
+      <div class="actions center">
+        ${startBtn(s, ' btn-primary', tr('startServer'))}
+        <button class="btn" type="button" data-act="retry">${esc(tr('retry'))}</button>
+        <button class="btn" type="button" data-edit="${s.id}">${esc(tr('changeSettings'))}</button>
+      </div>`;
+  }
+  setHtml(state, `<div class="state-box">${box}</div>`);
+}
+
+// --- move and resize ---
+// The pointer is captured, and frames ignore the pointer meanwhile, so a drag over a tool's page keeps going.
+let drag = null;
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.win');
+  if (!el) return;
+  const id = el.dataset.win;
+  if (id !== activeId()) front(id);
+  if (e.button !== 0) return;
+  const g = wins[id];
+  const rz = e.target.closest('[data-rz]')?.dataset.rz;
+  const bar = !rz && e.target.closest('[data-drag]') && !e.target.closest('button, a');
+  if (!rz && !bar) return;
+  if (bar && g.max) return;
+  drag = { id, rz, x0: e.clientX, y0: e.clientY, g0: { ...g }, el: e.target };
+  e.target.setPointerCapture(e.pointerId);
+  document.body.classList.add('dragging');
+  e.preventDefault();
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const g = wins[drag.id];
+  if (!g) return;
+  const { g0, rz } = drag;
+  const dx = e.clientX - drag.x0;
+  const dy = e.clientY - drag.y0;
+  const d = deskRect();
+  if (!rz) {
+    g.x = Math.round(Math.min(d.width - 80, Math.max(80 - g0.w, g0.x + dx)));
+    g.y = Math.round(Math.min(d.height - BAR_H, Math.max(0, g0.y + dy)));
+  } else {
+    if (rz.includes('e')) g.w = Math.max(MIN_W, g0.w + dx);
+    if (rz.includes('s')) g.h = Math.max(MIN_H, Math.min(d.height - g0.y, g0.h + dy));
+    if (rz.includes('w')) { g.w = Math.max(MIN_W, g0.w - dx); g.x = g0.x + g0.w - g.w; }
+    if (rz.includes('n')) { const top = Math.max(0, Math.min(g0.y + g0.h - MIN_H, g0.y + dy)); g.h = g0.y + g0.h - top; g.y = top; }
+  }
+  placeWin(winEls.get(drag.id), g, order.indexOf(drag.id));
+});
+function endDrag() {
+  if (!drag) return;
+  drag = null;
+  document.body.classList.remove('dragging');
+  saveWins();
+}
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+
+// A click inside a tool's page does not reach this page; focus moving into its frame brings the window forward.
+window.addEventListener('blur', () => setTimeout(() => {
+  const f = document.activeElement;
+  if (f?.tagName === 'IFRAME') { const id = f.closest('.win')?.dataset.win; if (id && id !== activeId()) front(id); }
+}));
+
+// Keep windows reachable when the browser window gets smaller.
+window.addEventListener('resize', () => {
+  const d = deskRect();
+  for (const g of Object.values(wins)) {
+    g.x = Math.min(g.x, Math.max(0, d.width - 80));
+    g.y = Math.min(g.y, Math.max(0, d.height - BAR_H));
+  }
+  renderWindows();
+});
+
+// ---------- taskbar ----------
+function renderTaskbar() {
+  const act = activeId();
+  setHtml($('#tasks'), order.map((id) => {
+    if (!winExists(id)) return '';
+    return `<button class="task${id === act ? ' on' : ''}" type="button" data-task="${esc(id)}" title="${esc(winName(id))}">${winPic(id)}<span>${esc(winName(id))}</span></button>`;
+  }).join(''));
+  const up = services.filter(isLive).length;
+  const time = new Date().toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+  setHtml($('#tray'), `<button class="tray-n" type="button" data-list="up" title="${esc(tr('up'))}" aria-label="${esc(tr('up'))} ${up}"><span class="dot up"></span>${up}</button>
+    <button class="tray-n" type="button" data-list="down" title="${esc(tr('down'))}" aria-label="${esc(tr('down'))} ${services.length - up}"><span class="dot"></span>${services.length - up}</button>
+    <span class="tray-time">${esc(time)}</span>`);
+  $('#startBtn').setAttribute('aria-label', 'docket');
+  $('#showDesk').title = tr('showDesktop');
+  $('#showDesk').setAttribute('aria-label', tr('showDesktop'));
+}
+
+// ---------- menus ----------
+let menu = null; // { kind: 'start' } | { kind: 'icon', id }
+
+function closeMenu() {
+  if (!menu) return;
+  menu = null;
+  $('#menu').innerHTML = '';
+  $('#startBtn').setAttribute('aria-expanded', 'false');
+}
+
+function showMenu(m, x, y) {
+  menu = m;
+  let items;
+  if (m.kind === 'start') {
+    items = `<div class="menu-head">docket</div>
+      <button type="button" role="menuitem" data-act="add">${esc(tr('register'))}…</button>
+      <button type="button" role="menuitem" data-list="all">${esc(tr('listTitle'))}</button>
+      <button type="button" role="menuitem" data-act="settings">${esc(tr('settings'))}</button>
+      <hr><a role="menuitem" href="https://github.com/ruridev/docket" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <button type="button" role="menuitem" data-act="signOut">${esc(tr('signOut'))}</button>`;
+  } else if (m.kind === 'desk') {
+    items = `<button type="button" role="menuitem" data-new-folder="${m.cell.c},${m.cell.r}">${esc(tr('newFolder'))}</button>
+      <button type="button" role="menuitem" data-act="arrange">${esc(tr('arrangeIcons'))}</button>`;
+  } else if (folderOf(m.id)) {
+    const fid = m.id.slice(7);
+    items = `<button type="button" role="menuitem" data-icon-open="${esc(m.id)}"><b>${esc(tr('open'))}</b></button><hr>
+      <button type="button" role="menuitem" data-folder-rename="${esc(fid)}">${esc(tr('rename'))}…</button>
+      <button type="button" role="menuitem" data-folder-delete="${esc(fid)}">${esc(tr('deleteFolder'))}</button>`;
+  } else if (m.id.startsWith('sys:')) {
+    items = `<button type="button" role="menuitem" data-icon-open="${esc(m.id)}">${esc(tr('open'))}</button>`;
+  } else {
+    const s = svc(m.id);
+    if (!s) return closeMenu();
+    const st = statusOf(s);
+    items = `<button type="button" role="menuitem" data-icon-open="${s.id}"><b>${esc(tr('open'))}</b></button><hr>
+      <div class="menu-state"><span class="dot ${st.cls}"></span>${esc(st.label)}</div>
+      ${canStart(s) ? `<button type="button" role="menuitem" data-start="${s.id}">▶ ${esc(tr('run'))}</button>` : ''}
+      ${canStop(s) ? `<button type="button" role="menuitem" data-stop="${s.id}">■ ${esc(tr('stop'))}</button>` : ''}
+      ${run(s) ? `<button type="button" role="menuitem" data-log="${s.id}">${esc(tr('showLog'))}</button>` : ''}
+      <hr><a role="menuitem" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>
+      <button type="button" role="menuitem" data-edit="${s.id}">${esc(tr('edit'))}…</button>`;
+  }
+  if (m.kind === 'icon' && folderHolding(m.id)) items += `<hr><button type="button" role="menuitem" data-move-out="${esc(m.id)}">${esc(tr('toDesktop'))}</button>`;
+  $('#menu').innerHTML = `<div class="menu${m.kind === 'start' ? ' start-menu' : ''}" role="menu">${items}</div>`;
+  const box = $('#menu .menu');
+  if (m.kind === 'start') { box.style.left = '8px'; box.style.bottom = `${$('#taskbar').offsetHeight + 6}px`; $('#startBtn').setAttribute('aria-expanded', 'true'); return; }
+  box.style.left = `${Math.min(x, innerWidth - box.offsetWidth - 8)}px`;
+  box.style.top = `${Math.min(y, innerHeight - box.offsetHeight - 8)}px`;
+}
+
+document.addEventListener('contextmenu', (e) => {
+  const ic = e.target.closest('.dicon');
+  if (!ic) {
+    // The empty desktop: new folder and arranging icons.
+    if (!e.target.closest('#desk') || e.target.closest('.win, .desk-empty')) return;
+    e.preventDefault();
+    selectIcon('');
+    const r = $('#icons').getBoundingClientRect();
+    const { cols, rows } = gridSize();
+    const cell = { c: Math.min(cols - 1, Math.max(0, Math.floor((e.clientX - r.left) / CELL_W))), r: Math.min(rows - 1, Math.max(0, Math.floor((e.clientY - r.top) / CELL_H))) };
+    return showMenu({ kind: 'desk', cell }, e.clientX, e.clientY);
+  }
+  e.preventDefault();
+  selectIcon(ic.dataset.icon);
+  showMenu({ kind: 'icon', id: ic.dataset.icon }, e.clientX, e.clientY);
+});
+
+function selectIcon(id) {
+  selected = id;
+  for (const b of document.querySelectorAll('.dicon')) {
+    b.classList.toggle('sel', b.dataset.icon === id);
+    b.setAttribute('aria-selected', String(b.dataset.icon === id));
+  }
+}
+
+document.addEventListener('dblclick', (e) => {
+  const ic = e.target.closest('.dicon');
+  if (ic) return openIcon(ic.dataset.icon);
+  const bar = e.target.closest('[data-drag]');
+  if (bar && !e.target.closest('button, a')) {
+    const id = bar.closest('.win').dataset.win;
+    wins[id].max = !wins[id].max;
+    saveWins();
+    renderWindows();
+  }
+});
+
+// ---------- framed tools ----------
 // A tool with a sign-in prints a setup link with a code when it has no account yet (the server finds it
 // in the log as s.setup). Its page is opened once with that link, so the code is filled in; the codes
 // already used are kept in this browser, so a later reload opens the tool's own address.
@@ -251,7 +794,8 @@ function takeSetup(s) {
   return link;
 }
 
-function ensureFrame(s) {
+// The frame is made once inside its window and never moved: moving an iframe in the page reloads it.
+function ensureFrame(s, box) {
   const src = frameUrl(s);
   const setup = takeSetup(s);
   let f = frames.get(s.id);
@@ -263,7 +807,7 @@ function ensureFrame(s) {
     // Tell the service it may ask us to open links (see the 'docket:open' handler)
     el.addEventListener('load', () => el.contentWindow?.postMessage({ type: 'docket:portal' }, '*'));
     el.src = setup || src;
-    $('#frames').appendChild(el);
+    box.appendChild(el);
     f = { el, src, wasUp: true };
     frames.set(s.id, f);
   } else if (setup || f.src !== src || !f.wasUp) {
@@ -283,66 +827,32 @@ window.addEventListener('message', (e) => {
   try { url = new URL(e.data.url); } catch { return; }
   if (url.protocol === 'https:' || url.protocol === 'http:') window.open(url.href, 'docket-viewer');
 });
-
-function renderView() {
-  const s = svc(view);
-  $('#home').hidden = !!s;
-  $('#view').hidden = !s;
-  for (const [id, f] of frames) {
-    const t = svc(id);
-    if (!t) { f.el.remove(); frames.delete(id); continue; }
-    if (!isLive(t)) f.wasUp = false;
-  }
-  if (!s) { for (const f of frames.values()) f.el.hidden = true; return; }
-
-  const r = run(s);
-  $('#banner').innerHTML = r?.movedTo ? `<div class="banner"><span class="text-warn">⚠</span>
-    <span>${esc(tr('movedText', { want: s.port, got: r.movedTo }))}</span>
-    <button class="btn btn-primary" type="button" data-act="useMoved">${esc(tr('useActual', { got: r.movedTo }))}</button>
-    <button class="btn" type="button" data-act="keepMoved">${esc(tr('keep'))}</button></div>` : '';
-
-  const showFrame = isLive(s) && s.framable;
-  for (const [id, f] of frames) f.el.hidden = !(showFrame && id === s.id);
-  if (showFrame) ensureFrame(s).el.hidden = false;
-  $('#frames').hidden = !showFrame;
-
-  const state = $('#state');
-  state.hidden = showFrame;
-  if (showFrame) { state.innerHTML = ''; return; }
-  let box;
-  if (isLive(s)) {
-    box = `<h2>${esc(s.name)}</h2><p>${esc(tr('frameBlocked', { name: s.name }))}</p>
-      <a class="btn btn-primary" href="${esc(setupLink(s) || effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
-  } else if (isStarting(s)) {
-    box = `<h2>${esc(tr('startingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>
-      <pre class="log">${esc(logs.get(s.id) || `> ${s.cmd}`)}</pre>
-      <div class="actions center"><button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button></div>`;
-  } else {
-    const failed = isFailed(s);
-    box = `<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--orange)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>
-      <h2>${esc(tr('downTitle', { name: s.name }))}</h2>
-      <p>${esc(tr('cannotConnect', { url: s.url }))} ${esc(s.cmd ? tr('downCmd') : tr('downNoCmd'))}</p>
-      ${failed ? `<div class="fail-box">
-        <span class="small text-danger">${esc(tr('failedText', { code: r.exitCode ?? '?' }))}</span>
-        <pre class="log">${esc(logs.get(s.id) || '')}</pre></div>` : ''}
-      <div class="actions center">
-        ${startBtn(s, ' btn-primary', tr('startServer'))}
-        <button class="btn" type="button" data-act="retry">${esc(tr('retry'))}</button>
-        <button class="btn" type="button" data-edit="${s.id}">${esc(tr('changeSettings'))}</button>
-      </div>`;
-  }
-  state.innerHTML = `<div class="state-box">${box}</div>`;
-}
-
 // ---------- modals ----------
 const closeIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
 function closeModal() {
   modal = null;
   $('#modal').innerHTML = '';
-  // The header opens together with the modal from the floating button, so it closes with it too.
-  if (document.body.classList.contains('hdr-open')) { document.body.classList.remove('hdr-open'); renderHeader(); }
 }
+
+// A service card in the list dialog.
+function cardHtml(s) {
+  const st = statusOf(s);
+  const stop = canStop(s) ? `<button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button>` : '';
+  return `<article class="card${activeId() === s.id ? ' cur' : ''}">
+    <div class="card-head">${iconHtml(s)}
+      <div><h3 title="${esc(s.name)}">${esc(s.name)}</h3><span class="addr mono">${esc(s.url)}</span></div>
+      <span class="pill ${st.cls}">${esc(st.label)}</span></div>
+    <p>${esc(s.desc || tr('noDesc'))}</p>
+    <div class="actions">
+      <button class="btn btn-primary" type="button" data-open="${s.id}">${esc(tr('open'))}</button>
+      ${startBtn(s, '', tr('run'))}
+      <a class="btn" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('newTab'))}</a>
+      <span class="grow"></span>${stop}
+      <button class="icon-btn" type="button" data-edit="${s.id}" aria-label="${esc(tr('edit'))}" title="${esc(tr('edit'))}">${editIcon}</button>
+    </div></article>`;
+}
+const editIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
 
 function renderList() {
   const f = modal.filter;
@@ -352,7 +862,7 @@ function renderList() {
   const prev = $('#modal .list-body');
   const scroll = prev ? prev.scrollTop : 0;
   const tab = (key, label, n) => `<button class="ftab${f === key ? ' on' : ''}" type="button" data-filter="${key}">${esc(label)} ${n}</button>`;
-  const body = listed.map((s) => cardHtml(s, false)).join('');
+  const body = listed.map(cardHtml).join('');
   $('#modal').innerHTML = `<div class="overlay" data-overlay><section class="dlg list-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('listTitle'))}">
     <div class="dlg-head"><h2>${esc(tr('listTitle'))}</h2>
       ${tab('all', tr('all'), services.length)}${tab('up', tr('up'), up)}${tab('down', tr('down'), services.length - up)}
@@ -372,7 +882,7 @@ function openList(filter) {
 // --- add / edit ---
 function openEdit(id) {
   const s = id ? svc(id) : null;
-  modal = { type: 'edit', id: s ? s.id : null, auto: false, scan: null, guessSeq: 0, cmdSeq: 0 };
+  modal = { type: 'edit', id: s ? s.id : null, auto: false, scan: null, guessSeq: 0, cmdSeq: 0, glyph: s?.glyph || '' };
   const v = s || { name: '', url: '', folder: '', cmd: '', desc: '' };
   $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg edit-dlg" id="editForm" novalidate>
     <div class="dlg-head"><h2>${esc(tr(s ? 'editTitle' : 'newTitle'))}</h2><span class="grow"></span>
@@ -389,6 +899,7 @@ function openEdit(id) {
         <span class="small">${esc(tr('cmdHint'))}</span>
       </div>
       <label class="field">${esc(tr('fDesc'))}<textarea name="desc">${esc(v.desc)}</textarea></label>
+      <div class="field"><span>${esc(tr('fIcon'))}</span><div class="glyphs" id="glyphs" role="radiogroup" aria-label="${esc(tr('fIcon'))}"></div></div>
       ${s ? '' : `<section class="ports"><span class="muted hint">${esc(tr('openPorts'))}</span><div id="scanBox"><p class="small muted m0">${esc(tr('scanning'))}</p></div></section>`}
       <p class="note err m0" id="formErr" hidden></p>
       <div class="dlg-foot">
@@ -398,6 +909,7 @@ function openEdit(id) {
       </div>
     </div></form></div>`;
   const form = $('#editForm');
+  renderGlyphs();
   form.name.focus();
   updateDup();
   updateCmdBox();
@@ -405,6 +917,19 @@ function openEdit(id) {
 }
 
 const field = (n) => $('#editForm')?.elements[n];
+
+// The desktop picture: the tool's own favicon (first choice) or one of the pixel pictures.
+function renderGlyphs() {
+  const s = modal.id ? svc(modal.id) : null;
+  const auto = s?.icon ? `<span class="svc-icon"><img src="${esc(s.icon)}" alt=""></span>` : `<span class="glyph-auto">${esc(tr('iconAuto'))}</span>`;
+  const opt = (g, pic, label) => `<button type="button" class="glyph-opt${modal.glyph === g ? ' on' : ''}" role="radio" aria-checked="${modal.glyph === g}" data-glyph-pick="${g}" title="${esc(label)}" aria-label="${esc(label)}">${pic}</button>`;
+  $('#glyphs').innerHTML = opt('', auto, tr('iconAuto')) + window.docketGlyphs.picks.map((g) => opt(g, window.docketGlyphs.svg(g), g)).join('');
+}
+
+function pickGlyph(g) {
+  modal.glyph = g;
+  renderGlyphs();
+}
 
 function updateDup() {
   const note = $('#dupNote');
@@ -474,7 +999,7 @@ async function runScan() {
 
 async function saveEdit(e) {
   e.preventDefault();
-  const body = { name: field('name').value, url: field('url').value, folder: field('folder').value, cmd: field('cmd').value, desc: field('desc').value };
+  const body = { name: field('name').value, url: field('url').value, folder: field('folder').value, cmd: field('cmd').value, desc: field('desc').value, glyph: modal.glyph };
   const id = modal.id;
   const res = id ? await api(`/api/services/${id}`, { method: 'PUT', body }) : await api('/api/services', { method: 'POST', body });
   if (!res.ok) {
@@ -492,7 +1017,6 @@ async function deleteService() {
   const s = svc(modal.id);
   if (!s || !confirm(tr('deleteConfirm', { name: s.name }))) return;
   await api(`/api/services/${s.id}`, { method: 'DELETE' });
-  if (view === s.id) view = 'home';
   closeModal();
   await refresh();
 }
@@ -608,34 +1132,45 @@ async function stop(id) {
   await refresh();
 }
 
-function openView(id) {
-  view = id;
-  document.body.classList.remove('hdr-open');
-  closeModal();
-  render();
-}
-
 document.addEventListener('click', async (e) => {
+  if (menu && !e.target.closest('.menu') && !e.target.closest('#startBtn')) closeMenu();
   const t = e.target.closest('button, a, [data-overlay]');
-  if (!t) return;
+  if (!t) { if (!e.target.closest('.dicon')) selectIcon(''); return; }
   if (t.matches('[data-overlay]')) { if (e.target === t && modal?.type !== 'edit') closeModal(); return; }
+  if (t.closest('.menu')) closeMenu();
   const d = t.dataset;
-  if (t.id === 'fab') {
-    if (fabMoved) { fabMoved = false; return; } // end of a drag, not a click
-    const open = document.body.classList.toggle('hdr-open');
-    renderHeader();
-    return open ? openList('all') : closeModal();
+  if (t.id === 'showDesk') return toggleDesktop();
+  if (t.id === 'startBtn') return menu?.kind === 'start' ? closeMenu() : showMenu({ kind: 'start' });
+  if (d.icon) return selectIcon(d.icon);
+  if (d.iconOpen) return openIcon(d.iconOpen);
+  if (d.newFolder) { const [c, r] = d.newFolder.split(',').map(Number); return newFolder({ c, r }); }
+  if (d.folderRename) return openFolderName(d.folderRename);
+  if (d.folderDelete) return deleteFolder(d.folderDelete);
+  if (d.moveOut) return moveOut(d.moveOut);
+  if (d.task) { const id = d.task; return id === activeId() ? minimize(id) : front(id); }
+  if (d.wact) {
+    const id = t.closest('.win').dataset.win;
+    if (d.wact === 'min') return minimize(id);
+    if (d.wact === 'close') return closeWin(id);
+    wins[id].max = !wins[id].max;
+    saveWins();
+    return renderWindows();
   }
-  if (t.id === 'brand') { view = 'home'; return render(); }
-  if (t.id === 'addBtn') return openEdit(null);
-  if (t.id === 'settingsBtn') return openSettings();
+  if (d.reload) { const f = frames.get(d.reload); if (f) f.el.src = f.src; return refresh(); }
+  if (d.movedUse) {
+    const s = svc(d.movedUse);
+    await api(`/api/services/${s.id}`, { method: 'PUT', body: { ...s, url: movedUrl(s) } });
+    return refresh();
+  }
+  if (d.movedKeep) { await api(`/api/services/${d.movedKeep}/dismiss`, { method: 'POST' }); return refresh(); }
   if (d.list) return openList(d.list);
   if (d.filter) { modal.filter = d.filter; return renderList(); }
-  if (d.open) return openView(d.open);
+  if (d.open) return openWin(d.open);
   if (d.edit) return openEdit(d.edit);
   if (d.start) { if (modal?.type === 'list') closeModal(); return start(d.start); }
   if (d.stop) return stop(d.stop);
   if (d.log) return openLog(d.log);
+  if (d.glyphPick !== undefined) return pickGlyph(d.glyphPick);
   if (d.cmd !== undefined && t.classList.contains('chip')) { field('cmd').value = d.cmd; return updateCmdBox(); }
   if (d.static && modal?.staticCmd) {
     // Serves the folder as plain files on the address's port (8000 when there is no address yet).
@@ -661,19 +1196,13 @@ document.addEventListener('click', async (e) => {
   }
   switch (d.act) {
     case 'close': return closeModal();
+    case 'settings': return openSettings();
+    case 'arrange': return arrangeIcons();
     case 'signOut': await api('/api/auth/logout', { method: 'POST' }); return location.reload();
     case 'add': return openEdit(null);
     case 'delete': return deleteService();
-    case 'reload': { const f = frames.get(view); if (f) f.el.src = f.src; return refresh(); }
     case 'retry': return refresh();
     case 'stopAndRun': { const { id } = modal; closeModal(); return start(id, { stopOwner: true }); }
-    case 'useMoved': {
-      const s = svc(view);
-      const url = movedUrl(s);
-      await api(`/api/services/${s.id}`, { method: 'PUT', body: { ...s, url } });
-      return refresh();
-    }
-    case 'keepMoved': await api(`/api/services/${view}/dismiss`, { method: 'POST' }); return refresh();
     default:
   }
 });
@@ -686,19 +1215,26 @@ document.addEventListener('input', (e) => {
   if (n === 'folder') { modal.auto = false; clearTimeout(typingTimer); typingTimer = setTimeout(updateCmdBox, 350); }
   if (n === 'cmd') for (const c of document.querySelectorAll('#cmdChips .chip')) c.classList.toggle('on', c.dataset.cmd === e.target.value.trim());
 });
-document.addEventListener('submit', (e) => { if (e.target.id === 'editForm') saveEdit(e); });
+document.addEventListener('submit', (e) => {
+  if (e.target.id === 'editForm') saveEdit(e);
+  if (e.target.id === 'folderForm') saveFolderName(e);
+});
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  if (modal) closeModal();
-  else if (document.body.classList.contains('hdr-open')) { document.body.classList.remove('hdr-open'); renderHeader(); }
+  if (e.key === 'Escape') {
+    if (menu) closeMenu();
+    else if (modal) closeModal();
+    return;
+  }
+  const ic = e.target.closest?.('.dicon');
+  if (ic && e.key === 'Enter') { e.preventDefault(); openIcon(ic.dataset.icon); }
+  if (ic && e.key === 'ContextMenu') { e.preventDefault(); const r = ic.getBoundingClientRect(); showMenu({ kind: 'icon', id: ic.dataset.icon }, r.left + 20, r.top + 40); }
 });
 
 // ---------- refresh loop ----------
 function render() {
-  document.title = svc(view) ? `${svc(view).name} · docket` : 'docket';
-  renderHeader();
-  renderHome();
-  renderView();
+  renderDesk();
+  renderWindows();
+  renderTaskbar();
   if (modal?.type === 'list') renderList();
 }
 
@@ -707,9 +1243,9 @@ async function refresh() {
   try {
     const { ok, data } = await api('/api/services');
     if (ok) services = data.services;
-    if (view !== 'home' && !svc(view)) view = 'home';
-    // Logs for services that are starting or failed (shown in the view).
-    await Promise.all(services.filter((s) => isStarting(s) || isFailed(s)).filter((s) => s.id === view).map(async (s) => {
+    if (!layoutLoaded) await loadLayout();
+    // Logs for services that are starting or failed (shown in their windows).
+    await Promise.all(services.filter((s) => (isStarting(s) || isFailed(s)) && wins[s.id]).map(async (s) => {
       const r = await api(`/api/services/${s.id}/log?lines=${isFailed(s) ? 20 : 12}`);
       if (r.ok) logs.set(s.id, r.data.log);
     }));

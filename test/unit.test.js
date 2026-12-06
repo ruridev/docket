@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { parseNetstat, parseLsof } from '../server/ports.js';
 import { titleOf, iconOf, blocksFraming, probe } from '../server/page.js';
-import { validateService, portOf } from '../server/store.js';
+import { validateService, validateDesktop, portOf } from '../server/store.js';
 import { parseTasklist, simplifyCommand, guessLaunch, folderCommands, projectRoot, descendants, safeCommand, startTimeOf, stillOurs } from '../server/procs.js';
 import { serviceEnv, Runner, stoppable, isCompose, setupCodeIn } from '../server/runner.js';
 import { spawn } from 'node:child_process';
@@ -73,7 +73,9 @@ test('validateService checks name, address and folder', () => {
   assert.equal(validateService({ name: 'a', url: 'ftp://x' }).error, 'url');
   assert.equal(validateService({ name: 'a', url: 'http://localhost:1', folder: 'rel/dir' }).error, 'folder');
   const v = validateService({ name: ' A ', url: 'http://localhost:4649/', folder: '', cmd: 'npm start' }).value;
-  assert.deepEqual(v, { name: 'A', url: 'http://localhost:4649', desc: '', folder: '', cmd: '' });
+  assert.deepEqual(v, { name: 'A', url: 'http://localhost:4649', desc: '', folder: '', cmd: '', glyph: '' });
+  assert.equal(validateService({ name: 'a', url: 'http://localhost:1', glyph: 'music' }).value.glyph, 'music');
+  assert.equal(validateService({ name: 'a', url: 'http://localhost:1', glyph: '<svg>' }).error, 'glyph');
   assert.equal(portOf('http://localhost'), 80);
   assert.equal(portOf('https://127.0.0.1:8443/x'), 8443);
 });
@@ -252,4 +254,15 @@ test('info only reads; forgetEnded drops ended runs but keeps a failed start', (
   assert.equal(writes, 0);
   runner.forgetEnded();
   assert.deepEqual(Object.keys(runs).sort(), ['failed', 'live']);
+});
+
+test('validateDesktop keeps icon cells and folders, and rejects bad ones', () => {
+  const v = validateDesktop({ cells: { abc: { c: 0, r: 2 }, 'sys:add': { c: 1, r: 0 }, 'folder:f1': { c: 2, r: 0 } }, folders: [{ id: 'f1', name: ' Tools ', items: ['abc', 'abc', 'sys:list'] }] }).value;
+  assert.deepEqual(v, { cells: { abc: { c: 0, r: 2 }, 'sys:add': { c: 1, r: 0 }, 'folder:f1': { c: 2, r: 0 } }, folders: [{ id: 'f1', name: 'Tools', items: ['abc', 'sys:list'] }] });
+  assert.deepEqual(validateDesktop({}).value, { cells: {}, folders: [] });
+  assert.equal(validateDesktop({ cells: { a: { c: -1, r: 0 } } }).error, 'desktop');
+  assert.equal(validateDesktop({ cells: { 'a b': { c: 0, r: 0 } } }).error, 'desktop');
+  assert.equal(validateDesktop({ folders: [{ id: 'f', name: '', items: [] }] }).error, 'desktop', 'a folder needs a name');
+  assert.equal(validateDesktop({ folders: [{ id: 'f', name: 'x', items: ['folder:g'] }] }).error, 'desktop', 'no folder in a folder');
+  assert.equal(validateDesktop({ folders: [{ id: 'f', name: 'x' }, { id: 'f', name: 'y' }] }).error, 'desktop', 'folder ids are unique');
 });
