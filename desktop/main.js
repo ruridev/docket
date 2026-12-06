@@ -14,6 +14,9 @@ const PORT = (() => {
   return Number.isInteger(v) && v > 0 && v < 65536 ? v : 4600;
 })();
 const ORIGIN = `http://127.0.0.1:${PORT}`;
+// The browser window inside docket keeps its cookies on disk, apart from the tools, so a sign-in
+// (GitHub and the like) lasts across restarts.
+const VIEWER = 'persist:viewer';
 
 let server = null; // the server process this app started, if any
 let win = null;
@@ -105,14 +108,21 @@ function createWindow(url) {
     prefs.nodeIntegrationInSubFrames = false;
     prefs.contextIsolation = true;
     prefs.sandbox = true;
-    if (!isWeb(params.src)) e.preventDefault();
+    if (!isWeb(params.src) || (params.partition && params.partition !== VIEWER)) e.preventDefault();
   });
   win.on('closed', () => { win = null; });
 }
 
 app.on('web-contents-created', (_, wc) => {
-  // Links a tool opens in a new window go to the default browser, as from a browser tab.
-  if (wc.getType() === 'webview') wc.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
+  // Links a tool opens in the window named docket-viewer, and new windows from the browser window
+  // itself, open in docket's one browser window. Other new windows go to the default browser.
+  if (wc.getType() !== 'webview') return;
+  wc.setWindowOpenHandler(({ url, frameName }) => {
+    if (!isWeb(url)) return { action: 'deny' };
+    if (win && (frameName === 'docket-viewer' || wc.session === session.fromPartition(VIEWER))) win.webContents.send('docket:view', url);
+    else openOutside(url);
+    return { action: 'deny' };
+  });
 });
 
 if (!app.requestSingleInstanceLock()) {
@@ -123,7 +133,9 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     // Camera, microphone, location, notifications and the like: no page in this app gets them.
     // Tools' webviews share this session.
-    session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
+    for (const ses of [session.defaultSession, session.fromPartition(VIEWER)]) {
+      ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
+    }
     try {
       createWindow(await docketUp() ? ORIGIN : await startServer());
     } catch (e) {

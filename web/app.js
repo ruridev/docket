@@ -431,10 +431,11 @@ function newPlace(id) {
   return { x: Math.min(260 + n * 28, Math.max(0, d.width - w)), y: 24 + n * 28, w, h, max: small, min: false };
 }
 
-// A window shows a service or a folder.
-const winExists = (id) => !!(svc(id) || folderOf(id));
-const winName = (id) => svc(id)?.name || folderOf(id)?.name || '';
-const winPic = (id) => (svc(id) ? iconHtml(svc(id)) : `<span class="svc-icon pix">${window.docketGlyphs.svg('folder')}</span>`);
+// A window shows a service, a folder, or (in the desktop app) the browser window.
+const VIEWER_ID = 'viewer';
+const winExists = (id) => !!(svc(id) || folderOf(id) || (id === VIEWER_ID && DESKTOP && wins[id]?.url));
+const winName = (id) => svc(id)?.name || folderOf(id)?.name || (id === VIEWER_ID ? tr('viewer') : '');
+const winPic = (id) => (svc(id) ? iconHtml(svc(id)) : `<span class="svc-icon pix">${window.docketGlyphs.svg(id === VIEWER_ID ? 'globe' : 'folder')}</span>`);
 
 function openWin(id) {
   if (!winExists(id)) return;
@@ -495,6 +496,7 @@ const winIcon = {
 const toolIcon = {
   log: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 10l2 2-2 2M12 14h4"/></svg>',
   reload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 5l-7 7 7 7"/></svg>',
   tab: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
 };
 
@@ -540,6 +542,7 @@ function renderWindows() {
     setHtml(bMin, winIcon.min); bMin.title = tr('minimize'); bMin.setAttribute('aria-label', tr('minimize'));
     setHtml(bMax, g.max ? winIcon.restore : winIcon.max); bMax.title = tr(g.max ? 'restore' : 'maximize'); bMax.setAttribute('aria-label', bMax.title);
     setHtml(bClose, winIcon.close); bClose.title = tr('close'); bClose.setAttribute('aria-label', tr('close'));
+    if (id === VIEWER_ID) return renderViewerWin(el);
     if (!s) return renderFolderWin(folderOf(id), el);
     const st = statusOf(s);
     setHtml($('.win-ico', el), iconHtml(s));
@@ -563,6 +566,39 @@ function renderFolderWin(f, el) {
   if (iconDrag?.moved) return;
   setHtml(box, f.items.length ? `<div class="folder-body" data-folder="${esc(f.id)}">${f.items.map(deskIcon).join('')}</div>` : `<p class="folder-empty muted">${esc(tr('folderEmpty'))}</p>`);
 }
+
+// The browser window: one webview, reused for every link a tool opens in it (desktop/main.js).
+function renderViewerWin(el) {
+  const g = wins[VIEWER_ID];
+  setHtml($('.win-ico', el), winPic(VIEWER_ID));
+  setHtml($('.win-title', el), `<span class="win-name">${esc(tr('viewer'))}</span><span class="win-url mono">${esc(g.url)}</span>`);
+  setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button>
+    <button class="wtool" type="button" data-vact="reload" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
+    <a class="wtool" href="${esc(g.url)}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
+  for (const part of ['.win-banner', '.win-state', '.win-folder']) $(part, el).hidden = true;
+  const box = $('.win-frame', el);
+  box.hidden = false;
+  if (frames.has(VIEWER_ID)) return;
+  const wv = document.createElement('webview');
+  wv.setAttribute('partition', 'persist:viewer');
+  wv.setAttribute('allowpopups', '');
+  wv.title = tr('viewer');
+  const moved = (e) => { if (e.isMainFrame === false || !wins[VIEWER_ID]) return; wins[VIEWER_ID].url = e.url; saveWins(); renderWindows(); renderTaskbar(); };
+  wv.addEventListener('did-navigate', moved);
+  wv.addEventListener('did-navigate-in-page', moved);
+  wv.src = g.url;
+  box.appendChild(wv);
+  frames.set(VIEWER_ID, { el: wv, src: g.url, wasUp: true });
+}
+
+function openViewer(url) {
+  if (!wins[VIEWER_ID]) wins[VIEWER_ID] = newPlace(VIEWER_ID);
+  wins[VIEWER_ID].url = url;
+  const f = frames.get(VIEWER_ID);
+  if (f) f.el.src = url;
+  front(VIEWER_ID);
+}
+window.docketDesktop?.onView?.(openViewer);
 
 function renderWinBody(s, el) {
   const r = run(s);
@@ -1166,6 +1202,12 @@ document.addEventListener('click', async (e) => {
     wins[id].max = !wins[id].max;
     saveWins();
     return renderWindows();
+  }
+  if (d.vact) {
+    const wv = frames.get(VIEWER_ID)?.el;
+    if (d.vact === 'back' && wv?.canGoBack()) wv.goBack();
+    if (d.vact === 'reload') wv?.reload();
+    return;
   }
   if (d.reload) { const f = frames.get(d.reload); if (f) f.el.src = f.src; return refresh(); }
   if (d.movedUse) {
