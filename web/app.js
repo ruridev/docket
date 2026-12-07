@@ -497,7 +497,10 @@ const toolIcon = {
   log: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 10l2 2-2 2M12 14h4"/></svg>',
   reload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 5l-7 7 7 7"/></svg>',
+  forward: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 5l7 7-7 7"/></svg>',
   tab: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
 };
 
 function winEl(id) {
@@ -547,7 +550,7 @@ function renderWindows() {
     const st = statusOf(s);
     setHtml($('.win-ico', el), iconHtml(s));
     setHtml($('.win-title', el), `<span class="dot ${st.cls}" title="${esc(st.label)}"></span><span class="win-name">${esc(s.name)}</span><span class="win-url mono">${esc(effectiveUrl(s))}</span>`);
-    setHtml($('.win-tools', el), `${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}
+    setHtml($('.win-tools', el), `${DESKTOP ? `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>` : ''}${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}
       <button class="wtool" type="button" data-reload="${s.id}" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
       <a class="wtool" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
     renderWinBody(s, el);
@@ -572,7 +575,7 @@ function renderViewerWin(el) {
   const g = wins[VIEWER_ID];
   setHtml($('.win-ico', el), winPic(VIEWER_ID));
   setHtml($('.win-title', el), `<span class="win-name">${esc(tr('viewer'))}</span><span class="win-url mono">${esc(g.url)}</span>`);
-  setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button>
+  setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>
     <button class="wtool" type="button" data-vact="reload" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
     <a class="wtool" href="${esc(g.url)}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
   for (const part of ['.win-banner', '.win-state', '.win-folder']) $(part, el).hidden = true;
@@ -599,6 +602,61 @@ function openViewer(url) {
   front(VIEWER_ID);
 }
 window.docketDesktop?.onView?.(openViewer);
+
+// The desktop app: find in page, back and forward (keys and the mouse, see desktop/main.js), for the
+// window whose page has focus, else the window in front.
+function pageWin() {
+  const a = document.activeElement;
+  const id = a?.closest?.('.win')?.dataset.win || activeId();
+  const wv = frames.get(id)?.el;
+  return wv?.tagName === 'WEBVIEW' && !wv.hidden ? { id, wv } : null;
+}
+function pageCmd(cmd) {
+  const p = pageWin();
+  if (!p) return;
+  if (cmd === 'back' && p.wv.canGoBack()) p.wv.goBack();
+  if (cmd === 'forward' && p.wv.canGoForward()) p.wv.goForward();
+  if (cmd === 'find') openFind(p.id, p.wv);
+}
+window.docketDesktop?.onKey?.(pageCmd);
+
+function openFind(id, wv) {
+  const body = $('.win-body', winEls.get(id));
+  let bar = $('.win-find', body);
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'win-find';
+    bar.innerHTML = `<input type="text" aria-label="${esc(tr('findInPage'))}" placeholder="${esc(tr('findInPage'))}" spellcheck="false">
+      <span class="win-find-count mono"></span>
+      <button class="wtool" type="button" data-find="prev" title="${esc(tr('findPrev'))}" aria-label="${esc(tr('findPrev'))}">${toolIcon.up}</button>
+      <button class="wtool" type="button" data-find="next" title="${esc(tr('findNext'))}" aria-label="${esc(tr('findNext'))}">${toolIcon.down}</button>
+      <button class="wtool" type="button" data-find="close" title="${esc(tr('close'))}" aria-label="${esc(tr('close'))}">${winIcon.close}</button>`;
+    const input = $('input', bar);
+    const count = $('.win-find-count', bar);
+    const find = (forward, next) => {
+      if (input.value) wv.findInPage(input.value, { forward, findNext: !next });
+      else { wv.stopFindInPage('clearSelection'); count.textContent = ''; }
+    };
+    const close = () => { wv.stopFindInPage('clearSelection'); bar.hidden = true; count.textContent = ''; wv.focus(); };
+    wv.addEventListener('found-in-page', (e) => { count.textContent = input.value ? `${e.result.activeMatchOrdinal}/${e.result.matches}` : ''; });
+    wv.addEventListener('did-navigate', () => { if (!bar.hidden) find(true, false); });
+    input.addEventListener('input', () => find(true, false));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); find(!e.shiftKey, true); }
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    });
+    bar.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-find]')?.dataset.find;
+      if (b === 'close') close();
+      else if (b) { find(b === 'next', true); input.focus(); }
+    });
+    body.insertBefore(bar, $('.win-frame', body));
+  }
+  bar.hidden = false;
+  const input = $('input', bar);
+  input.focus();
+  input.select();
+}
 
 function renderWinBody(s, el) {
   const r = run(s);
@@ -1204,8 +1262,9 @@ document.addEventListener('click', async (e) => {
     return renderWindows();
   }
   if (d.vact) {
-    const wv = frames.get(VIEWER_ID)?.el;
-    if (d.vact === 'back' && wv?.canGoBack()) wv.goBack();
+    const wv = frames.get(t.closest('.win').dataset.win)?.el;
+    if (d.vact === 'back' && wv?.canGoBack?.()) wv.goBack();
+    if (d.vact === 'forward' && wv?.canGoForward?.()) wv.goForward();
     if (d.vact === 'reload') wv?.reload();
     return;
   }

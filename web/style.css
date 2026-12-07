@@ -126,6 +126,12 @@ a.icon-btn { color: var(--muted); }
 .wbtn[data-wact="close"]:hover { background: var(--danger); color: #fff; }
 .win-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 0 0 var(--win-r) var(--win-r); overflow: hidden; }
 .win-frame { flex: 1 1 auto; min-height: 0; position: relative; }
+.win-find { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: var(--win-bar); color: var(--win-bar-text); border-bottom: 1px solid var(--border); }
+.win-find[hidden] { display: none; }
+.win-find input { flex: 0 1 240px; min-width: 0; height: 26px; padding: 0 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+.win-find input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.win-find-count { min-width: 40px; font-size: 12px; color: var(--muted); }
+.win-find [data-find="close"] svg { width: 12px; height: 12px; }
 .win-frame :is(iframe, webview) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 .win-state { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
 .state-pic .svc-icon { width: 64px; height: 64px; font-size: 28px; filter: grayscale(.85) opacity(.6); }

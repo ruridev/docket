@@ -4,7 +4,7 @@
 // forbids framing (X-Frame-Options, CSP frame-ancestors) still opens.
 'use strict';
 
-const { app, BrowserWindow, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, dialog, session, shell } = require('electron');
 const { execFile, spawn } = require('node:child_process');
 const path = require('node:path');
 
@@ -24,6 +24,59 @@ let win = null;
 const isWeb = (url) => { try { return /^https?:$/.test(new URL(url).protocol); } catch { return false; } };
 const isPortal = (url) => { try { return new URL(url).origin === ORIGIN; } catch { return false; } };
 const openOutside = (url) => { if (isWeb(url)) shell.openExternal(url); };
+const MAC = process.platform === 'darwin';
+
+// The browser keys a tool's page does not get on its own in Electron. The docket page applies them to
+// the window the user is in (web/app.js).
+function pageKey(input) {
+  if (input.type !== 'keyDown' || input.shift) return null;
+  const mod = MAC ? input.meta && !input.control : input.control && !input.meta;
+  if (mod && !input.alt && input.key.toLowerCase() === 'f') return 'find';
+  if (MAC && mod && !input.alt) return { '[': 'back', ']': 'forward' }[input.key] || null;
+  if (!MAC && input.alt && !input.control && !input.meta) return { ArrowLeft: 'back', ArrowRight: 'forward' }[input.key] || null;
+  return null;
+}
+function catchPageKeys(wc) {
+  wc.on('before-input-event', (e, input) => {
+    const cmd = pageKey(input);
+    if (!cmd || !win) return;
+    e.preventDefault();
+    win.webContents.send('docket:key', cmd);
+  });
+}
+
+// The right-click menu of a tool's page, in the language the docket page is shown in.
+const MENU_TEXT = {
+  en: { back: 'Back', forward: 'Forward', reload: 'Reload', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select all', copyLink: 'Copy link address', openLink: 'Open link in browser' },
+  ko: { back: '뒤로', forward: '앞으로', reload: '새로 고침', cut: '잘라내기', copy: '복사', paste: '붙여넣기', selectAll: '모두 선택', copyLink: '링크 주소 복사', openLink: '브라우저에서 링크 열기' },
+  ja: { back: '戻る', forward: '進む', reload: '再読み込み', cut: '切り取り', copy: 'コピー', paste: '貼り付け', selectAll: 'すべて選択', copyLink: 'リンクのアドレスをコピー', openLink: 'ブラウザーでリンクを開く' },
+};
+async function pageMenu(wc, p) {
+  if (!win) return;
+  const lang = await win.webContents.executeJavaScript('document.documentElement.lang').catch(() => 'en');
+  const t = MENU_TEXT[lang] || MENU_TEXT.en;
+  const nav = wc.navigationHistory;
+  const items = [
+    { label: t.back, enabled: nav.canGoBack(), click: () => nav.goBack() },
+    { label: t.forward, enabled: nav.canGoForward(), click: () => nav.goForward() },
+    { label: t.reload, click: () => wc.reload() },
+  ];
+  const edit = [];
+  if (p.isEditable) {
+    edit.push({ label: t.cut, enabled: p.editFlags.canCut, click: () => wc.cut() },
+      { label: t.copy, enabled: p.editFlags.canCopy, click: () => wc.copy() },
+      { label: t.paste, enabled: p.editFlags.canPaste, click: () => wc.paste() },
+      { label: t.selectAll, click: () => wc.selectAll() });
+  } else if (p.selectionText) {
+    edit.push({ label: t.copy, click: () => wc.copy() });
+  }
+  if (isWeb(p.linkURL)) {
+    edit.push({ label: t.copyLink, click: () => clipboard.writeText(p.linkURL) },
+      { label: t.openLink, click: () => openOutside(p.linkURL) });
+  }
+  if (edit.length) items.push({ type: 'separator' }, ...edit);
+  Menu.buildFromTemplate(items).popup({ window: win });
+}
 
 // Is docket answering on the port? Its manifest names it, so another program on the port does not count.
 async function docketUp() {
@@ -96,6 +149,12 @@ function createWindow(url) {
     },
   });
   win.loadURL(url);
+  catchPageKeys(win.webContents);
+  // A mouse's back and forward buttons (Windows and Linux).
+  win.on('app-command', (_e, cmd) => {
+    const to = { 'browser-backward': 'back', 'browser-forward': 'forward' }[cmd];
+    if (to) win.webContents.send('docket:key', to);
+  });
 
   // The window shows docket only; other pages open in the default browser.
   win.webContents.on('will-navigate', (e, to) => { if (!isPortal(to)) { e.preventDefault(); openOutside(to); } });
@@ -117,6 +176,8 @@ app.on('web-contents-created', (_, wc) => {
   // Links a tool opens in the window named docket-viewer, and new windows from the browser window
   // itself, open in docket's one browser window. Other new windows go to the default browser.
   if (wc.getType() !== 'webview') return;
+  catchPageKeys(wc);
+  wc.on('context-menu', (_e, p) => { pageMenu(wc, p); });
   wc.setWindowOpenHandler(({ url, frameName }) => {
     if (!isWeb(url)) return { action: 'deny' };
     if (win && (frameName === 'docket-viewer' || wc.session === session.fromPartition(VIEWER))) win.webContents.send('docket:view', url);
