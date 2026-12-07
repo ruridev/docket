@@ -511,7 +511,7 @@ function winEl(id) {
   el.dataset.win = id;
   el.setAttribute('role', 'dialog');
   el.innerHTML = `<header class="win-bar" data-drag>
-      <span class="win-ico"></span><span class="win-title"></span><span class="win-tools"></span>
+      <span class="win-ico"></span><span class="win-title"></span><input class="win-addr mono" type="text" spellcheck="false" hidden><span class="win-tools"></span>
       <button class="wbtn" type="button" data-wact="min"></button><button class="wbtn" type="button" data-wact="max"></button><button class="wbtn" type="button" data-wact="close"></button>
     </header>
     <div class="win-body"><div class="win-banner"></div><div class="win-frame"></div><div class="win-state"></div><div class="win-folder" hidden></div></div>
@@ -545,11 +545,15 @@ function renderWindows() {
     setHtml(bMin, winIcon.min); bMin.title = tr('minimize'); bMin.setAttribute('aria-label', tr('minimize'));
     setHtml(bMax, g.max ? winIcon.restore : winIcon.max); bMax.title = tr(g.max ? 'restore' : 'maximize'); bMax.setAttribute('aria-label', bMax.title);
     setHtml(bClose, winIcon.close); bClose.title = tr('close'); bClose.setAttribute('aria-label', tr('close'));
+    const addr = $('.win-addr', el);
+    addr.hidden = !DESKTOP || !(id === VIEWER_ID || s);
+    addr.setAttribute('aria-label', tr('address'));
+    if (!addr.hidden && document.activeElement !== addr) addr.value = pageUrl(id);
     if (id === VIEWER_ID) return renderViewerWin(el);
     if (!s) return renderFolderWin(folderOf(id), el);
     const st = statusOf(s);
     setHtml($('.win-ico', el), iconHtml(s));
-    setHtml($('.win-title', el), `<span class="dot ${st.cls}" title="${esc(st.label)}"></span><span class="win-name">${esc(s.name)}</span><span class="win-url mono">${esc(effectiveUrl(s))}</span>`);
+    setHtml($('.win-title', el), `<span class="dot ${st.cls}" title="${esc(st.label)}"></span><span class="win-name">${esc(s.name)}</span>${DESKTOP ? '' : `<span class="win-url mono">${esc(effectiveUrl(s))}</span>`}`);
     setHtml($('.win-tools', el), `${DESKTOP ? `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>` : ''}${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}
       <button class="wtool" type="button" data-reload="${s.id}" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
       <a class="wtool" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
@@ -574,7 +578,7 @@ function renderFolderWin(f, el) {
 function renderViewerWin(el) {
   const g = wins[VIEWER_ID];
   setHtml($('.win-ico', el), winPic(VIEWER_ID));
-  setHtml($('.win-title', el), `<span class="win-name">${esc(tr('viewer'))}</span><span class="win-url mono">${esc(g.url)}</span>`);
+  setHtml($('.win-title', el), `<span class="win-name">${esc(tr('viewer'))}</span>`);
   setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>
     <button class="wtool" type="button" data-vact="reload" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
     <a class="wtool" href="${esc(g.url)}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
@@ -617,8 +621,49 @@ function pageCmd(cmd) {
   if (cmd === 'back' && p.wv.canGoBack()) p.wv.goBack();
   if (cmd === 'forward' && p.wv.canGoForward()) p.wv.goForward();
   if (cmd === 'find') openFind(p.id, p.wv);
+  if (cmd === 'address') $('.win-addr', winEls.get(p.id))?.focus();
 }
 window.docketDesktop?.onKey?.(pageCmd);
+
+// The address field of a window (desktop app): the page it shows, editable like a browser's.
+function pageUrl(id) {
+  if (id === VIEWER_ID) return wins[id]?.url || '';
+  const s = svc(id);
+  return frames.get(id)?.url || (s ? effectiveUrl(s) : '');
+}
+function showPageUrl(id) {
+  const addr = $('.win-addr', winEls.get(id));
+  if (addr && document.activeElement !== addr) addr.value = pageUrl(id);
+}
+function goTo(id, text) {
+  let url;
+  try { url = new URL(/^[a-z][\w+.-]*:\/\//i.test(text) ? text : `http://${text}`); } catch { return false; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  if (id === VIEWER_ID) { openViewer(url.href); return true; }
+  const wv = frames.get(id)?.el;
+  if (wv?.tagName !== 'WEBVIEW' || wv.hidden) return false;
+  wv.loadURL(url.href);
+  wv.focus();
+  return true;
+}
+document.addEventListener('focusin', (e) => { if (e.target.classList?.contains('win-addr')) e.target.select(); });
+document.addEventListener('focusout', (e) => { if (e.target.classList?.contains('win-addr')) showPageUrl(e.target.closest('.win').dataset.win); });
+document.addEventListener('keydown', (e) => {
+  const addr = e.target.classList?.contains('win-addr') ? e.target : null;
+  if (!addr) return;
+  const id = addr.closest('.win').dataset.win;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const text = addr.value.trim();
+    if (text && goTo(id, text)) addr.blur();
+  }
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    addr.value = pageUrl(id);
+    addr.blur();
+    frames.get(id)?.el.focus();
+  }
+});
 
 function openFind(id, wv) {
   const body = $('.win-body', winEls.get(id));
@@ -711,7 +756,7 @@ document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   const g = wins[id];
   const rz = e.target.closest('[data-rz]')?.dataset.rz;
-  const bar = !rz && e.target.closest('[data-drag]') && !e.target.closest('button, a');
+  const bar = !rz && e.target.closest('[data-drag]') && !e.target.closest('button, a, input');
   if (!rz && !bar) return;
   if (bar && g.max) return;
   drag = { id, rz, x0: e.clientX, y0: e.clientY, g0: { ...g }, el: e.target };
@@ -859,7 +904,7 @@ document.addEventListener('dblclick', (e) => {
   const ic = e.target.closest('.dicon');
   if (ic) return openIcon(ic.dataset.icon);
   const bar = e.target.closest('[data-drag]');
-  if (bar && !e.target.closest('button, a')) {
+  if (bar && !e.target.closest('button, a, input')) {
     const id = bar.closest('.win').dataset.win;
     wins[id].max = !wins[id].max;
     saveWins();
@@ -903,6 +948,9 @@ function ensureFrame(s, box) {
       // open a new window go to the default browser (see desktop/main.js).
       el = document.createElement('webview');
       el.setAttribute('allowpopups', '');
+      const moved = (e) => { if (e.isMainFrame === false) return; const f2 = frames.get(s.id); if (f2) f2.url = e.url; showPageUrl(s.id); };
+      el.addEventListener('did-navigate', moved);
+      el.addEventListener('did-navigate-in-page', moved);
     } else {
       el = document.createElement('iframe');
       // No top-navigation: a framed service can't move the portal page away.
@@ -919,6 +967,7 @@ function ensureFrame(s, box) {
     // A new setup link, the address changed, or the server came back: load it again.
     f.el.src = setup || src;
     f.src = src;
+    f.url = undefined;
     f.wasUp = true;
   }
   return f;

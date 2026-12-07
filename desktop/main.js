@@ -32,6 +32,7 @@ function pageKey(input) {
   if (input.type !== 'keyDown' || input.shift) return null;
   const mod = MAC ? input.meta && !input.control : input.control && !input.meta;
   if (mod && !input.alt && input.key.toLowerCase() === 'f') return 'find';
+  if (mod && !input.alt && input.key.toLowerCase() === 'l') return 'address';
   if (MAC && mod && !input.alt) return { '[': 'back', ']': 'forward' }[input.key] || null;
   if (!MAC && input.alt && !input.control && !input.meta) return { ArrowLeft: 'back', ArrowRight: 'forward' }[input.key] || null;
   return null;
