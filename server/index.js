@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ROOT, DATA_DIR, LOG_DIR, WEB_DIR, portFromArgs } from './paths.js';
-import { Store, validateService, portOf } from './store.js';
+import { Store, validateService, validateDesktop, portOf } from './store.js';
 import { Runner } from './runner.js';
-import { probe, iconOf, blocksFraming } from './page.js';
+import { probe, iconOf, blocksFraming, fetchImage } from './page.js';
 import { scanHttp, listListening } from './ports.js';
 import { processTable, guessLaunch, folderCommands, stillOurs } from './procs.js';
 import { createAuth } from './auth.js';
@@ -59,13 +59,19 @@ async function serviceStatus(s) {
     if (full.ok && full.status < 400) {
       page = { at: Date.now(), icon: iconOf(full.body, s.url), framable: !blocksFraming(full.headers) };
       pageCache.set(s.url, page);
+      // Keep the picture itself, so the icon still shows when the tool is stopped.
+      const image = await fetchImage(page.icon);
+      if (image) store.setIcon(s.id, image);
     }
   }
-  return { ...s, port: portOf(s.url), up: res.ok, icon: page?.icon || '', framable: page ? page.framable : true, run: runner.info(s.id) };
+  const run = runner.info(s.id);
+  // The setup link a tool printed when it started (see Runner.setupCode): only for a process this portal runs now
+  const setup = run && run.alive && run.phase !== 'failed' ? runner.setupCode(s.id, [portOf(s.url), run.movedTo].filter(Boolean)) : '';
+  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', framable: page ? page.framable : true, run, setup };
 }
 
 // ---------- HTTP plumbing ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 // Scripts and styles only from this server. Registered tools are framed from their own address, and so are
 // their icons (iconOf keeps only the tool's own origin)
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data:; frame-src http: https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -173,6 +179,17 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true });
     }
     if (action === 'log' && m === 'GET') return send(res, 200, { log: runner.tail(id, Number(url.searchParams.get('lines')) || 40) });
+  }
+
+  // Icon places and folders on the desktop, kept here so every browser (and the desktop app) shows the same.
+  if (parts[0] === 'desktop' && parts.length === 1) {
+    if (m === 'GET') return send(res, 200, { desktop: store.getDesktop() });
+    if (m === 'PUT') {
+      const v = validateDesktop(await readBody(req));
+      if (v.error) return send(res, 400, { error: v.error });
+      store.setDesktop(v.value);
+      return send(res, 200, { desktop: v.value });
+    }
   }
 
   if (parts[0] === 'scan' && m === 'GET') {

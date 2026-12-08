@@ -1,0 +1,14 @@
+{
+  "name": "docket-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "docket in its own window: starts the docket server and opens every registered tool, framable or not.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}

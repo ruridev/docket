@@ -223,6 +223,30 @@ test('missing folder and command are refused before starting', async () => {
   assert.equal(cmds.static, `node "${path.join(ROOT, 'server', 'static.js')}"`);
 });
 
+test('a tool keeps its icon while it is stopped', async () => {
+  const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/icon.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(png); }
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<link rel="icon" href="/icon.png"><title>ok</title>');
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const s = (await call('/api/services', { method: 'POST', body: { name: 'Pic', url } })).data.service;
+  try {
+    const want = `data:image/png;base64,${png.toString('base64')}`;
+    assert.equal((await getSvc(s.id)).icon, want);
+    await new Promise((r) => { srv.close(r); srv.closeAllConnections(); });
+    const down = await getSvc(s.id);
+    assert.equal(down.up, false);
+    assert.equal(down.icon, want, 'the saved picture is shown while the tool is stopped');
+  } finally {
+    await call(`/api/services/${s.id}`, { method: 'DELETE' });
+    if (srv.listening) srv.close();
+    srv.closeAllConnections();
+  }
+});
+
 test('an error page does not stick as the service icon', async () => {
   let broken = true;
   const srv = http.createServer((req, res) => {

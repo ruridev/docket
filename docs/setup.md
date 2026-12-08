@@ -30,6 +30,22 @@ How to install and run docket. For an overview, see the [README](../README.md).
 
 To update, stop docket, run `git pull` and start it again. Your services are in `data/`, which git does not track.
 
+## Desktop app
+
+The `desktop/` folder runs docket as a program in its own window (Electron). It is optional: `npm start` in the docket folder works without it.
+
+```bash
+npm run app
+```
+
+The first run installs Electron into `desktop/node_modules` (about 100 MB); later runs open the window right away.
+
+- It starts the docket server with this PC's Node.js and opens it in the window. When docket is already running on the port (4600, or `DOCKET_PORTAL_PORT`), it uses that one instead.
+- When you close the window, it stops the server it started. Tools that docket started keep running, as when you stop `npm start`.
+- Tools open in their windows even when they refuse to be embedded in a page, because the app shows each one as a page of its own rather than an iframe.
+- Links that a tool opens in a new window, and pages other than docket, open in your default browser.
+- The app keeps its own sign-in, separate from your browser's.
+
 ## Troubleshooting
 
 **A tool shows "Not responding".** Its server is not running, or it is on a different port than the registered address. Start it from docket, or fix the address.
