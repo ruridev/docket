@@ -4,6 +4,8 @@
 
 <p align="center">One page for the local web tools you run on your PC.</p>
 
+<p align="center"><a href="https://github.com/ruridev/docket/releases/latest"><img src="https://img.shields.io/github/v/release/ruridev/docket" alt="Release"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/ruridev/docket" alt="License: MIT"></a></p>
+
 docket is one page for the web tools you run on your own PC. Register a local web app once, then open it, start it and stop it from the same place, instead of keeping a terminal and a browser tab open for each one.
 
 - **Open** any registered tool from its icon on the docket desktop, in a window you can move, resize and keep open next to others.
