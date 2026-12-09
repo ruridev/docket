@@ -142,15 +142,26 @@ export function simplifyCommand(cmd) {
   return `${exe}${m[4] ? ' ' + m[4] : ''}`.trim();
 }
 
+// `node --watch x.js` runs `node x.js` as a child: the watcher's command line, minus its --watch flags, is the child's.
+function watcherOf(ancestor, child) {
+  const words = simplifyCommand(ancestor).split(/\s+/);
+  const rest = words.filter((w) => !w.startsWith('--watch'));
+  if (words[0] !== 'node' || rest.length === words.length) return '';
+  return rest.join(' ') === child.split(/\s+/).join(' ') ? words.join(' ') : '';
+}
+
 /**
  * Guesses how a running server was started: the project folder and the command.
- * Walks up from the process to the package manager that launched it (npm/yarn/pnpm/bun).
+ * Walks up from the process to the package manager that launched it (npm/yarn/pnpm/bun),
+ * or else to the `node --watch` process that runs it.
  */
 export function guessLaunch(table, pid) {
   const byPid = new Map(table.map((p) => [p.pid, p]));
   const self = byPid.get(pid);
   if (!self) return null;
+  const own = simplifyCommand(self.cmd);
   let cmd = '';
+  let watch = '';
   let p = self;
   for (let i = 0; i < 5 && p; i++) {
     for (const [re, name] of RUNNERS) {
@@ -158,9 +169,10 @@ export function guessLaunch(table, pid) {
       if (m) { cmd = `${name} ${m[1].trim()}`; break; }
     }
     if (cmd) break;
+    if (p !== self && !watch) watch = watcherOf(p.cmd, own);
     p = byPid.get(p.ppid);
   }
-  if (!cmd) cmd = simplifyCommand(self.cmd);
+  if (!cmd) cmd = watch || own;
   return { pid, proc: self.name, cwd: self.cwd || '', folder: projectRoot(self.cwd), cmd: safeCommand(cmd) };
 }
 

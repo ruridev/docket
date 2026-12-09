@@ -105,6 +105,23 @@ test('guessLaunch walks up to the package manager', () => {
   assert.equal(projectRoot(path.join(dir, 'agent')), dir);
 });
 
+test('guessLaunch keeps --watch when a node watcher runs the server', () => {
+  const node = '"C:\\nodejs\\node.exe"';
+  const table = [
+    { pid: 1, ppid: 0, name: 'node.exe', cmd: 'node  --watch server.js', cwd: os.tmpdir() },
+    { pid: 2, ppid: 1, name: 'node.exe', cmd: `${node} --watch server.js`, cwd: os.tmpdir() },
+    { pid: 3, ppid: 2, name: 'node.exe', cmd: `${node} server.js`, cwd: os.tmpdir() },
+    { pid: 4, ppid: 0, name: 'node.exe', cmd: `${node} --watch --watch-path=src other.js`, cwd: os.tmpdir() },
+    { pid: 5, ppid: 4, name: 'node.exe', cmd: `${node} server.js`, cwd: os.tmpdir() },
+    { pid: 6, ppid: 0, name: 'node.exe', cmd: '/usr/bin/node /x/npm-cli.js run dev', cwd: os.tmpdir() },
+    { pid: 7, ppid: 6, name: 'node.exe', cmd: `${node} --watch server.js`, cwd: os.tmpdir() },
+    { pid: 8, ppid: 7, name: 'node.exe', cmd: `${node} server.js`, cwd: os.tmpdir() },
+  ];
+  assert.equal(guessLaunch(table, 3).cmd, 'node --watch server.js');
+  assert.equal(guessLaunch(table, 5).cmd, 'node server.js');
+  assert.equal(guessLaunch(table, 8).cmd, 'npm run dev');
+});
+
 test('folderCommands lists scripts with the right package manager', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-'));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'x', dev: 'vite', start: 'node a', build: 'b' } }));
