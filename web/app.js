@@ -16,9 +16,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // ---------- state ----------
 let services = [];
 let modal = null; // { type: 'list' | 'edit' | 'settings' | 'conflict', ... }
-const frames = new Map(); // id -> { el, src, wasUp }
-// Tools open inside the page only in the desktop app (desktop/), in webviews; in a browser they open in a new tab.
-const DESKTOP = !!window.docketDesktop?.webview;
+const frames = new Map(); // id -> { el, src, wasUp }: a tool's webview (the page runs only in the desktop app)
 const logs = new Map(); // id -> text
 let pollTimer = 0;
 
@@ -413,15 +411,12 @@ function newPlace(id) {
 
 // A window shows a service, a folder, or (in the desktop app) the browser window.
 const VIEWER_ID = 'viewer';
-const winExists = (id) => !!(svc(id) || folderOf(id) || (id === VIEWER_ID && DESKTOP && wins[id]?.url));
+const winExists = (id) => !!(svc(id) || folderOf(id) || (id === VIEWER_ID && wins[id]?.url));
 const winName = (id) => svc(id)?.name || folderOf(id)?.name || (id === VIEWER_ID ? tr('viewer') : '');
 const winPic = (id) => (svc(id) ? iconHtml(svc(id)) : `<span class="svc-icon pix">${window.docketGlyphs.svg(id === VIEWER_ID ? 'globe' : 'folder')}</span>`);
 
 function openWin(id) {
   if (!winExists(id)) return;
-  // In a browser a running tool opens in a new tab. One that is not running gets a window, to start it from.
-  const s = svc(id);
-  if (s && !DESKTOP && isLive(s)) { closeModal(); window.open(effectiveUrl(s), '_blank', 'noopener'); return; }
   if (!wins[id]) wins[id] = newPlace(id);
   closeModal();
   front(id);
@@ -529,17 +524,16 @@ function renderWindows() {
     setHtml(bMax, g.max ? winIcon.restore : winIcon.max); bMax.title = tr(g.max ? 'restore' : 'maximize'); bMax.setAttribute('aria-label', bMax.title);
     setHtml(bClose, winIcon.close); bClose.title = tr('close'); bClose.setAttribute('aria-label', tr('close'));
     const addr = $('.win-addr', el);
-    addr.hidden = !DESKTOP || !(id === VIEWER_ID || s);
+    addr.hidden = !(id === VIEWER_ID || s);
     addr.setAttribute('aria-label', tr('address'));
     if (!addr.hidden && document.activeElement !== addr) addr.value = pageUrl(id);
     if (id === VIEWER_ID) return renderViewerWin(el);
     if (!s) return renderFolderWin(folderOf(id), el);
     const st = statusOf(s);
     setHtml($('.win-ico', el), iconHtml(s));
-    setHtml($('.win-title', el), `<span class="dot ${st.cls}" title="${esc(st.label)}"></span><span class="win-name">${esc(s.name)}</span>${DESKTOP ? '' : `<span class="win-url mono">${esc(effectiveUrl(s))}</span>`}`);
-    setHtml($('.win-tools', el), `${DESKTOP ? `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>` : ''}${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}
-      <button class="wtool" type="button" data-reload="${s.id}" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
-      <a class="wtool" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
+    setHtml($('.win-title', el), `<span class="dot ${st.cls}" title="${esc(st.label)}"></span><span class="win-name">${esc(s.name)}</span>`);
+    setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}
+      <button class="wtool" type="button" data-reload="${s.id}" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>`);
     renderWinBody(s, el);
   });
   document.title = act ? `${winName(act)} · docket` : 'docket';
@@ -564,7 +558,7 @@ function renderViewerWin(el) {
   setHtml($('.win-title', el), `<span class="win-name">${esc(tr('viewer'))}</span>`);
   setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>
     <button class="wtool" type="button" data-vact="reload" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>
-    <a class="wtool" href="${esc(g.url)}" target="_blank" rel="noopener" title="${esc(tr('openNewTab'))}" aria-label="${esc(tr('openNewTab'))}">${toolIcon.tab}</a>`);
+    <a class="wtool" href="${esc(g.url)}" target="_blank" rel="noopener" title="${esc(tr('openInBrowser'))}" aria-label="${esc(tr('openInBrowser'))}">${toolIcon.tab}</a>`);
   for (const part of ['.win-banner', '.win-state', '.win-folder']) $(part, el).hidden = true;
   const box = $('.win-frame', el);
   box.hidden = false;
@@ -693,7 +687,7 @@ function renderWinBody(s, el) {
     <button class="btn btn-primary" type="button" data-moved-use="${s.id}">${esc(tr('useActual', { got: r.movedTo }))}</button>
     <button class="btn" type="button" data-moved-keep="${s.id}">${esc(tr('keep'))}</button></div>` : '');
 
-  const showFrame = isLive(s) && DESKTOP;
+  const showFrame = isLive(s);
   const f = frames.get(s.id);
   if (!isLive(s) && f) f.wasUp = false;
   if (showFrame) ensureFrame(s, $('.win-frame', el)).el.hidden = false;
@@ -704,10 +698,7 @@ function renderWinBody(s, el) {
   state.hidden = showFrame;
   if (showFrame) { setHtml(state, ''); return; }
   let box;
-  if (isLive(s)) {
-    box = `<h2>${esc(s.name)}</h2><p>${esc(tr('tabOnly', { name: s.name }))}</p>
-      <a class="btn btn-primary" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
-  } else if (isStarting(s)) {
+  if (isStarting(s)) {
     box = `<h2>${esc(tr('startingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>
       <pre class="log">${esc(logs.get(s.id) || `> ${s.cmd}`)}</pre>
       <div class="actions center"><button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button></div>`;
@@ -846,7 +837,7 @@ function showMenu(m, x, y) {
       ${canStart(s) ? `<button type="button" role="menuitem" data-start="${s.id}">▶ ${esc(tr('run'))}</button>` : ''}
       ${canStop(s) ? `<button type="button" role="menuitem" data-stop="${s.id}">■ ${esc(tr('stop'))}</button>` : ''}
       ${run(s) ? `<button type="button" role="menuitem" data-log="${s.id}">${esc(tr('showLog'))}</button>` : ''}
-      <hr><a role="menuitem" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>
+      <hr>
       <button type="button" role="menuitem" data-edit="${s.id}">${esc(tr('edit'))}…</button>`;
   }
   if (m.kind === 'icon' && folderHolding(m.id)) items += `<hr><button type="button" role="menuitem" data-move-out="${esc(m.id)}">${esc(tr('toDesktop'))}</button>`;
@@ -942,7 +933,6 @@ function cardHtml(s) {
     <div class="actions">
       <button class="btn btn-primary" type="button" data-open="${s.id}">${esc(tr('open'))}</button>
       ${startBtn(s, '', tr('run'))}
-      <a class="btn" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('newTab'))}</a>
       <span class="grow"></span>${stop}
       <button class="icon-btn" type="button" data-edit="${s.id}" aria-label="${esc(tr('edit'))}" title="${esc(tr('edit'))}">${editIcon}</button>
     </div></article>`;
