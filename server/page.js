@@ -97,14 +97,3 @@ export function fetchImage(url, { timeout = 2500 } = {}) {
     req.on('error', () => finish(''));
   });
 }
-
-/** True when the page forbids being shown inside another page (iframe). */
-export function blocksFraming(headers = {}) {
-  const xfo = String(headers['x-frame-options'] || '').toLowerCase();
-  if (xfo === 'deny' || xfo === 'sameorigin') return true;
-  const csp = String(headers['content-security-policy'] || '');
-  const fa = /frame-ancestors([^;]*)/i.exec(csp);
-  if (!fa) return false;
-  const v = fa[1].trim();
-  return v === "'none'" || v === "'self'" || v === '';
-}

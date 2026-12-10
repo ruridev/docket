@@ -42,15 +42,13 @@ The first run installs Electron into `desktop/node_modules` (about 100 MB); late
 
 - It starts the docket server with this PC's Node.js and opens it in the window. When docket is already running on the port (4600, or `DOCKET_PORTAL_PORT`), it uses that one instead.
 - When you close the window, it stops the server it started. Tools that docket started keep running, as when you stop `npm start`.
-- Tools open in their windows even when they refuse to be embedded in a page, because the app shows each one as a page of its own rather than an iframe.
+- Tools open inside their windows, even those that refuse to be embedded in a page, because the app shows each one as a page of its own. In a browser, docket opens tools in new tabs instead.
 - Links that a tool opens in a new window, and pages other than docket, open in your default browser.
 - The app keeps its own sign-in, separate from your browser's.
 
 ## Troubleshooting
 
 **A tool shows "Not responding".** Its server is not running, or it is on a different port than the registered address. Start it from docket, or fix the address.
-
-**A tool does not show inside docket.** It refuses to be embedded. Open it in a new tab.
 
 **Port 4600 is already in use.** Start docket with `npm start -- --port=4700`.
 

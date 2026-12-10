@@ -17,7 +17,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 let services = [];
 let modal = null; // { type: 'list' | 'edit' | 'settings' | 'conflict', ... }
 const frames = new Map(); // id -> { el, src, wasUp }
-// In the desktop app (desktop/) tools open in webviews, which open even the tools that forbid framing.
+// Tools open inside the page only in the desktop app (desktop/), in webviews; in a browser they open in a new tab.
 const DESKTOP = !!window.docketDesktop?.webview;
 const logs = new Map(); // id -> text
 let pollTimer = 0;
@@ -63,19 +63,6 @@ function movedUrl(s) {
 }
 const isLive = (s) => s.up || (!!run(s)?.movedTo && run(s).alive);
 const effectiveUrl = (s) => (!s.up && run(s)?.movedTo ? movedUrl(s) : s.url);
-// The address a tool is framed with. localhost and 127.0.0.1 are different sites to the browser, so a
-// tool framed under the other name is a cross-site frame: its SameSite sign-in cookie is not sent and
-// signing in goes back to the sign-in page. Framed under the portal page's own name, it is same-site.
-const LOOPBACK_NAMES = /^(localhost|127\.0\.0\.1)$/;
-function frameUrl(s) {
-  const url = effectiveUrl(s);
-  try {
-    const u = new URL(url);
-    if (!LOOPBACK_NAMES.test(u.hostname) || !LOOPBACK_NAMES.test(location.hostname) || u.hostname === location.hostname) return url;
-    u.hostname = location.hostname;
-    return /\/$/.test(url) ? u.href : u.href.replace(/\/$/, '');
-  } catch { return url; }
-}
 const canStart = (s) => !!s.cmd && !isLive(s) && !(run(s)?.alive);
 // Without a start command the portal can't start it: show the button disabled, with a tooltip.
 function startBtn(s, cls, label) {
@@ -439,6 +426,9 @@ const winPic = (id) => (svc(id) ? iconHtml(svc(id)) : `<span class="svc-icon pix
 
 function openWin(id) {
   if (!winExists(id)) return;
+  // In a browser a running tool opens in a new tab. One that is not running gets a window, to start it from.
+  const s = svc(id);
+  if (s && !DESKTOP && isLive(s)) { closeModal(); window.open(effectiveUrl(s), '_blank', 'noopener'); return; }
   if (!wins[id]) wins[id] = newPlace(id);
   closeModal();
   front(id);
@@ -710,7 +700,7 @@ function renderWinBody(s, el) {
     <button class="btn btn-primary" type="button" data-moved-use="${s.id}">${esc(tr('useActual', { got: r.movedTo }))}</button>
     <button class="btn" type="button" data-moved-keep="${s.id}">${esc(tr('keep'))}</button></div>` : '');
 
-  const showFrame = isLive(s) && (s.framable || DESKTOP);
+  const showFrame = isLive(s) && DESKTOP;
   const f = frames.get(s.id);
   if (!isLive(s) && f) f.wasUp = false;
   if (showFrame) ensureFrame(s, $('.win-frame', el)).el.hidden = false;
@@ -722,7 +712,7 @@ function renderWinBody(s, el) {
   if (showFrame) { setHtml(state, ''); return; }
   let box;
   if (isLive(s)) {
-    box = `<h2>${esc(s.name)}</h2><p>${esc(tr('frameBlocked', { name: s.name }))}</p>
+    box = `<h2>${esc(s.name)}</h2><p>${esc(tr('tabOnly', { name: s.name }))}</p>
       <a class="btn btn-primary" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
   } else if (isStarting(s)) {
     box = `<h2>${esc(tr('startingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>
@@ -912,28 +902,19 @@ document.addEventListener('dblclick', (e) => {
   }
 });
 
-// ---------- framed tools ----------
-// The frame is made once inside its window and never moved: moving an iframe in the page reloads it.
+// ---------- tool pages (desktop app) ----------
+// The webview is made once inside its window and never moved: moving it in the page reloads it. A webview
+// is a page of its own, so a tool that forbids framing opens too. Its links that open a new window go to
+// the default browser (see desktop/main.js).
 function ensureFrame(s, box) {
-  const src = frameUrl(s);
+  const src = effectiveUrl(s);
   let f = frames.get(s.id);
   if (!f) {
-    let el;
-    if (DESKTOP) {
-      // The desktop app: a page of its own, so a tool that forbids framing opens too. Its links that
-      // open a new window go to the default browser (see desktop/main.js).
-      el = document.createElement('webview');
-      el.setAttribute('allowpopups', '');
-      const moved = (e) => { if (e.isMainFrame === false) return; const f2 = frames.get(s.id); if (f2) f2.url = e.url; showPageUrl(s.id); };
-      el.addEventListener('did-navigate', moved);
-      el.addEventListener('did-navigate-in-page', moved);
-    } else {
-      el = document.createElement('iframe');
-      // No top-navigation: a framed service can't move the portal page away.
-      el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
-      // Tell the service it may ask us to open links (see the 'docket:open' handler)
-      el.addEventListener('load', () => el.contentWindow?.postMessage({ type: 'docket:portal' }, '*'));
-    }
+    const el = document.createElement('webview');
+    el.setAttribute('allowpopups', '');
+    const moved = (e) => { if (e.isMainFrame === false) return; const f2 = frames.get(s.id); if (f2) f2.url = e.url; showPageUrl(s.id); };
+    el.addEventListener('did-navigate', moved);
+    el.addEventListener('did-navigate-in-page', moved);
     el.title = s.name;
     el.src = src;
     box.appendChild(el);
@@ -949,14 +930,6 @@ function ensureFrame(s, box) {
   return f;
 }
 
-// A framed service asks us to open a link in its named tab. Opened from this window, the tab stays
-// reusable after a reload; opened from the iframe, a reload recreates the iframe and loses it.
-window.addEventListener('message', (e) => {
-  if (e.data?.type !== 'docket:open' || ![...frames.values()].some((f) => f.el.contentWindow === e.source)) return;
-  let url;
-  try { url = new URL(e.data.url); } catch { return; }
-  if (url.protocol === 'https:' || url.protocol === 'http:') window.open(url.href, 'docket-viewer');
-});
 // ---------- modals ----------
 const closeIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 

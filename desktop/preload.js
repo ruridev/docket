@@ -1,4 +1,4 @@
-// Tells the docket page it runs in the desktop app, so it opens tools in webviews instead of iframes.
+// Tells the docket page it runs in the desktop app, so it opens tools in webviews inside the page (a browser opens them in new tabs).
 'use strict';
 
 const { contextBridge, ipcRenderer } = require('electron');

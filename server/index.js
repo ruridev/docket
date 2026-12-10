@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { ROOT, DATA_DIR, LOG_DIR, WEB_DIR, portFromArgs } from './paths.js';
 import { Store, validateService, validateDesktop, portOf } from './store.js';
 import { Runner } from './runner.js';
-import { probe, iconOf, blocksFraming, fetchImage } from './page.js';
+import { probe, iconOf, fetchImage } from './page.js';
 import { scanHttp, listListening } from './ports.js';
 import { processTable, guessLaunch, folderCommands, stillOurs } from './procs.js';
 import { createAuth } from './auth.js';
@@ -46,7 +46,7 @@ for (const [id, r] of Object.entries(store.runs)) {
 }
 
 // Page facts (icon, framing) change rarely; keep them for a while.
-const pageCache = new Map(); // url -> { at, icon, framable }
+const pageCache = new Map(); // url -> { at, icon }
 const PAGE_TTL = 10 * 60_000;
 
 async function serviceStatus(s) {
@@ -57,20 +57,20 @@ async function serviceStatus(s) {
   if (res.ok && (!page || Date.now() - page.at > PAGE_TTL)) {
     const full = await probe(s.url, { timeout: 2500, wantBody: true });
     if (full.ok && full.status < 400) {
-      page = { at: Date.now(), icon: iconOf(full.body, s.url), framable: !blocksFraming(full.headers) };
+      page = { at: Date.now(), icon: iconOf(full.body, s.url) };
       pageCache.set(s.url, page);
       // Keep the picture itself, so the icon still shows when the tool is stopped.
       const image = await fetchImage(page.icon);
       if (image) store.setIcon(s.id, image);
     }
   }
-  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', framable: page ? page.framable : true, run: runner.info(s.id) };
+  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', run: runner.info(s.id) };
 }
 
 // ---------- HTTP plumbing ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
-// Scripts and styles only from this server. Registered tools are framed from their own address, and so are
-// their icons (iconOf keeps only the tool's own origin)
+// Scripts and styles only from this server. In the desktop app registered tools open in webviews from their
+// own address, and their icons come from there too (iconOf keeps only the tool's own origin)
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data:; frame-src http: https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const BASE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer' };
 
@@ -160,7 +160,7 @@ async function api(req, res, url) {
     }
     if (action === 'start' && m === 'POST') {
       const body = await readBody(req);
-      pageCache.delete(store.get(id)?.url); // a restart may change its icon or framing
+      pageCache.delete(store.get(id)?.url); // a restart may change its icon
       const r = await runner.start(id, { stopOwner: !!body.stopOwner });
       if (r.conflict) return send(res, 409, r);
       if (r.error) return send(res, 400, r);

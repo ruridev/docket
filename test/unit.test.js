@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { parseNetstat, parseLsof } from '../server/ports.js';
-import { titleOf, iconOf, blocksFraming, probe } from '../server/page.js';
+import { titleOf, iconOf, probe } from '../server/page.js';
 import { validateService, validateDesktop, portOf } from '../server/store.js';
 import { parseTasklist, simplifyCommand, guessLaunch, folderCommands, projectRoot, descendants, safeCommand, startTimeOf, stillOurs } from '../server/procs.js';
 import { serviceEnv, Runner, stoppable, isCompose } from '../server/runner.js';
@@ -58,13 +58,6 @@ test('titleOf and iconOf read the page head', () => {
     assert.equal(iconOf(`<link rel="icon" href="${bad}">`, 'http://localhost:3000'), 'http://localhost:3000/favicon.ico', bad);
   }
   assert.equal(iconOf('<link href="icon.svg" rel="icon" type="image/svg+xml">', 'http://127.0.0.1:8080'), 'http://127.0.0.1:8080/icon.svg');
-});
-
-test('blocksFraming spots X-Frame-Options and frame-ancestors', () => {
-  assert.equal(blocksFraming({}), false);
-  assert.equal(blocksFraming({ 'x-frame-options': 'DENY' }), true);
-  assert.equal(blocksFraming({ 'content-security-policy': "default-src 'self'; frame-ancestors 'none'" }), true);
-  assert.equal(blocksFraming({ 'content-security-policy': 'frame-ancestors http://localhost:*' }), false);
 });
 
 test('validateService checks name, address and folder', () => {
