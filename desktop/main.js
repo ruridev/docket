@@ -9,6 +9,8 @@ const { app, BrowserWindow, Menu, clipboard, dialog, session, shell } = require(
 const { execFile, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const link = require('./link.js');
+const port = require('./port.js');
+const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -128,6 +130,28 @@ async function startServer() {
   });
 }
 
+// The program listening on the port, for the message (best effort; docket's own port tools).
+async function whoHolds(p) {
+  try {
+    const { listListening } = await import(pathToFileURL(path.join(ROOT, 'server', 'ports.js')).href);
+    const { processNames } = await import(pathToFileURL(path.join(ROOT, 'server', 'procs.js')).href);
+    const row = (await listListening()).find((r) => r.port === p);
+    return row ? { pid: row.pid, proc: (await processNames()).get(row.pid) || '' } : {};
+  } catch { return {}; }
+}
+
+// Waits until docket's port is free: while another program holds it, says which and what to do, with
+// Try again. Never stops that program. False when the user quits.
+async function portFree() {
+  for (;;) {
+    const holder = await port.portHolder(PORT);
+    if (!holder) return true;
+    const { message, detail } = port.busyMessage(holder, PORT, holder.kind === 'other' ? await whoHolds(PORT) : {});
+    const { response } = await dialog.showMessageBox({ type: 'warning', title: 'docket', message, detail, buttons: ['Try again', 'Quit'], defaultId: 0, cancelId: 1, noLink: true });
+    if (response !== 0) return false;
+  }
+}
+
 function stopServer() {
   if (server) { server.kill(); server = null; }
 }
@@ -211,6 +235,7 @@ if (!app.requestSingleInstanceLock()) {
       cb({ requestHeaders: d.requestHeaders });
     });
     try {
+      if (!(await portFree())) return app.quit();
       await startServer();
       createWindow(ORIGIN);
     } catch (e) {

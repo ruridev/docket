@@ -32,6 +32,12 @@ The same command works on Windows, macOS and Linux. To start docket without a te
 
 To update, quit docket, run `git pull` and start it again. Your services are in `data/`, which git does not track.
 
+### Upgrading from a docket that ran in the browser
+
+- `npm start` now opens the desktop app instead of starting only the server. A job or shortcut that ran `npm start` (or `node server/index.js`) to start docket's server, for example when the PC starts, now opens the app (or, for `node server/index.js`, stops with a message). Change or remove that job.
+- If an older docket server is still running on the port, the app says so when it starts, with **Try again**. Stop that server (close its terminal, or end the job that started it), then press **Try again**. The tools it started keep running, and the app picks them up.
+- The old sign-in is gone; `data/auth.json` and `data/setup-code` can be deleted.
+
 ## How the app and its server work together
 
 - The app starts docket's server (`server/index.js`) with your Node.js, on `127.0.0.1` and the port above, and shows it in its window. When you quit the app, it stops that server. Tools that docket started keep running, and the next start picks them up again.
@@ -55,7 +61,7 @@ If nothing happens, the browser may have blocked the link, or the app was never 
 
 **A tool shows "Not responding".** Its server is not running, or it is on a different port than the registered address. Start it from docket, or fix the address.
 
-**Port 4600 is already in use.** The app says so when it starts. Stop the program that holds the port, or start docket with another one: `DOCKET_PORTAL_PORT=4700 npm start` (in PowerShell: `$env:DOCKET_PORTAL_PORT=4700; npm start`). If an older docket started with `npm start` before the desktop app was required is still running there, stop it first.
+**Port 4600 is already in use.** The app says what holds the port (another docket server, or the name and PID of another program) and waits: stop that program and press **Try again**. docket never stops it for you. Or quit and start docket on another port: `DOCKET_PORTAL_PORT=4700 npm start` (in PowerShell: `$env:DOCKET_PORTAL_PORT=4700; npm start`).
 
 **A server exits right after starting.** Check that the command works in a terminal from the same folder. The full output is in `data/logs/<id>.log`.
 
