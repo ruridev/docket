@@ -2,16 +2,6 @@
 
 For setup, see [Setup](setup.md).
 
-## Signing in
-
-The first time you open docket, it asks you to create an account: a name and a password of 8 characters or more. There is one account and no email, because nothing is ever sent out and the account only guards this app on this PC. From then on every API call needs the signed-in session.
-
-- Creating the account needs a setup code. While there is no account, the server prints a link with the code when it starts (`Create the account: http://127.0.0.1:4600/?setup=...`), and the code is also in `data/setup-code` (readable by your user only). Opening the link fills in the code; the code is removed once the account exists.
-- The account is kept in `data/auth.json` (0600): a scrypt hash of the password and the secret that signs the session cookie. A session lasts 30 days and survives restarts.
-- Browsers send `localhost` cookies to every port, so the cookie alone is not a session: signing in also gives the page an API token, kept in this browser's storage for this address only and sent with every API call. Another browser or a cleared storage asks you to sign in again.
-- **Sign out** ends every session of this account, in every browser.
-- Forgot the password? Run `node server/index.js --reset-password` in this folder. It removes only the account and prints a new setup code; your data stays.
-
 ## How it works
 
 ### Finding running servers
@@ -41,11 +31,11 @@ A folder with no server of its own (HTML pages, PDFs, a single-page tool) can st
 
 ### Opening a tool
 
-docket shows a desktop: each registered tool is an icon, with a dot for its state (running, starting, not responding). Double-click an icon, or select it and press Enter, to open the tool: in a browser it opens in a new tab, in the [desktop app](setup.md#desktop-app) in a window. A tool that is not running opens in a window in both, with a button to start it. Right-click an icon to start, stop, edit or open it in a new tab. Windows can be moved by their title bar, resized from any edge, maximized and minimized to the taskbar at the bottom. The open windows and their places are remembered in this browser. The picture of an icon is the tool's own icon, or one of the pixel pictures you can pick when editing the tool. docket keeps a copy of a tool's own icon, so it still shows while the tool is stopped.
+docket shows a desktop: each registered tool is an icon, with a dot for its state (running, starting, not responding). Double-click an icon, or select it and press Enter, to open the tool in a window. A tool that is not running shows a button to start it there. Right-click an icon to start, stop or edit it. Windows can be moved by their title bar, resized from any edge, maximized and minimized to the taskbar at the bottom. The open windows and their places are remembered in this browser. The picture of an icon is the tool's own icon, or one of the pixel pictures you can pick when editing the tool. docket keeps a copy of a tool's own icon, so it still shows while the tool is stopped.
 
-Drag an icon to move it to another place on the desktop; dropped on another icon, the two trade places. Right-click the empty desktop to make a new folder or to arrange the icons again. Drop an icon on a folder, or into an open folder window, to put it in the folder, and drag it out of the window to put it back on the desktop. Deleting a folder puts its icons back on the desktop. Icon places and folders are kept by docket, so every browser and the desktop app show the same desktop.
+Drag an icon to move it to another place on the desktop; dropped on another icon, the two trade places. Right-click the empty desktop to make a new folder or to arrange the icons again. Drop an icon on a folder, or into an open folder window, to put it in the folder, and drag it out of the window to put it back on the desktop. Deleting a folder puts its icons back on the desktop. Icon places and folders are kept by docket in `data/`.
 
-In a browser docket never shows a tool inside its own page: a running tool opens in a new tab, and a tool's window shows its state, its start button and its log. Only the [desktop app](setup.md#desktop-app) shows tools inside their windows.
+Each tool's window is a page of its own, with back and forward, an editable address, find in page and a right-click menu. Links that a tool opens in a new window open in your default browser.
 
 - For a server docket started, the log button in its window's title bar shows its output (the end of `data/logs/<id>.log`), updated while it is open.
 
@@ -53,11 +43,12 @@ In a browser docket never shows a tool inside its own page: a running tool opens
 
 | Path | Contents |
 | --- | --- |
-| `data/auth.json` | The sign-in account (password hash and session secret) |
 | `data/services.json` | Registered services |
 | `data/state.json` | PID and state of each server docket started |
 | `data/logs/<id>.log` | Output of a server docket started, rewritten on each start |
 | `data/desktop.json` | Places of the desktop icons, and the folders |
 | `data/icons.json` | A copy of each tool's own icon |
 
-Theme, language and the open windows are saved in the browser only.
+Theme, language and the open windows are saved in the app's own storage.
+
+An older docket kept a sign-in account in `data/auth.json` and `data/setup-code`. docket no longer uses them; you can delete them.

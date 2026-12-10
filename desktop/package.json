@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "docket in its own window: starts the docket server and opens every registered tool, framable or not.",
+  "description": "The docket app: starts the docket server and shows every registered tool in a window.",
   "main": "main.js",
   "scripts": {
     "start": "electron ."
