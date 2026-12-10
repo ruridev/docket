@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ROOT, DATA_DIR, LOG_DIR, WEB_DIR, portFromArgs } from './paths.js';
-import { Store, validateService, validateDesktop, portOf } from './store.js';
+import { Store, validateService, validateDesktop, portOf, isOwnAddress } from './store.js';
 import { Runner } from './runner.js';
 import { probe, iconOf, fetchImage } from './page.js';
 import { scanHttp, listListening } from './ports.js';
@@ -63,7 +63,7 @@ async function serviceStatus(s) {
       if (image) store.setIcon(s.id, image);
     }
   }
-  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', run: runner.info(s.id), restarting: runner.restarting.has(s.id) };
+  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', run: runner.info(s.id), restarting: runner.restarting.has(s.id), self: isOwnAddress(s.url, PORT) };
 }
 
 // ---------- HTTP plumbing ----------
@@ -142,6 +142,7 @@ async function api(req, res, url) {
     if (m === 'POST') {
       const v = validateService(await readBody(req));
       if (v.error) return send(res, 400, { error: v.error });
+      if (isOwnAddress(v.value.url, PORT)) return send(res, 400, { error: 'own_address' });
       return send(res, 201, { service: store.add(v.value) });
     }
   }
@@ -154,6 +155,7 @@ async function api(req, res, url) {
     if (!action && m === 'PUT') {
       const v = validateService(await readBody(req));
       if (v.error) return send(res, 400, { error: v.error });
+      if (isOwnAddress(v.value.url, PORT)) return send(res, 400, { error: 'own_address' });
       if (v.value.url !== s.url) runner.clearMoved(id);
       return send(res, 200, { service: store.update(id, v.value) });
     }
@@ -171,6 +173,8 @@ async function api(req, res, url) {
       if (r.error) return send(res, 400, r);
       return send(res, 200, r);
     }
+    // docket itself is restarted from its menu (desktop app), never started or stopped as a service.
+    if (['start', 'stop', 'restart'].includes(action) && isOwnAddress(s.url, PORT)) return send(res, 400, { error: 'own_address' });
     if (action === 'restart' && m === 'POST') {
       pageCache.delete(s.url); // a restart may change its icon
       const r = await runner.restart(id);

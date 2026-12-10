@@ -303,3 +303,15 @@ test('restart without a command is refused before anything stops', async () => {
   const s = (await call('/api/services', { method: 'POST', body: { name: 'N', url: 'http://127.0.0.1:1' } })).data.service;
   assert.equal((await call(`/api/services/${s.id}/restart`, { method: 'POST', body: {} })).data.error, 'no_command');
 });
+
+test("docket's own address can't be added as a service", async () => {
+  const own = new URL(base).port;
+  for (const url of [`http://127.0.0.1:${own}`, `http://localhost:${own}/`, `http://[::1]:${own}`]) {
+    const r = await call('/api/services', { method: 'POST', body: { name: 'docket', url } });
+    assert.equal(r.status, 400, url);
+    assert.equal(r.data.error, 'own_address', url);
+  }
+  const s = (await call('/api/services', { method: 'POST', body: { name: 'Other', url: 'http://127.0.0.1:1' } })).data.service;
+  assert.equal((await call(`/api/services/${s.id}`, { method: 'PUT', body: { name: 'Other', url: `http://127.0.0.1:${own}` } })).data.error, 'own_address');
+  await call(`/api/services/${s.id}`, { method: 'DELETE' });
+});

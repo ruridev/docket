@@ -5,11 +5,12 @@
 // forbids framing (X-Frame-Options, CSP frame-ancestors) still opens.
 'use strict';
 
-const { app, BrowserWindow, Menu, clipboard, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, session, shell } = require('electron');
 const { execFile, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const link = require('./link.js');
 const port = require('./port.js');
+const { makeRestarter } = require('./restart.js');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 
@@ -19,8 +20,9 @@ const PORT = (() => {
   return Number.isInteger(v) && v > 0 && v < 65536 ? v : 4600;
 })();
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-// The key of this start: only the server this app starts knows it, and only docket's window sends it.
-const KEY = crypto.randomBytes(32).toString('hex');
+// The key of the running server: new for each start of it, known only to that server and this app, and
+// sent only by docket's window.
+let key = '';
 // The browser window inside docket keeps its cookies on disk, apart from the tools, so a sign-in
 // (GitHub and the like) lasts across restarts.
 const VIEWER = 'persist:viewer';
@@ -90,7 +92,7 @@ async function pageMenu(wc, p) {
 // does not know the key, so it does not count.
 async function docketUp() {
   try {
-    const res = await fetch(`${ORIGIN}/api/hello`, { headers: { 'X-Docket-Key': KEY }, signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${ORIGIN}/api/hello`, { headers: { 'X-Docket-Key': key }, signal: AbortSignal.timeout(1500) });
     return res.ok && (await res.json()).name === 'docket';
   } catch { return false; }
 }
@@ -106,11 +108,12 @@ function realNode(env) {
   });
 }
 
-// Starts the server with this PC's Node.js. Resolves once it answers.
+// Starts the server with this PC's Node.js and a new key. Resolves once it answers.
 async function startServer() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
-  env.DOCKET_PORTAL_KEY = KEY;
+  key = crypto.randomBytes(32).toString('hex');
+  env.DOCKET_PORTAL_KEY = key;
   const node = await realNode(env);
   return new Promise((resolve, reject) => {
     server = spawn(node, [path.join(ROOT, 'server', 'index.js'), `--port=${PORT}`], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -118,12 +121,17 @@ async function startServer() {
     const onData = (d) => { out = (out + d).slice(-4000); };
     server.stdout.on('data', onData);
     server.stderr.on('data', onData);
-    server.on('error', (e) => reject(e));
-    server.on('exit', (code) => { server = null; if (!win) reject(new Error(out.trim() || `The server stopped (code ${code}).`)); });
+    const child = server;
+    let up = false;
+    child.on('error', (e) => reject(e));
+    child.on('exit', (code) => {
+      if (server === child) server = null;
+      if (!up) reject(new Error(out.trim() || `The server stopped (code ${code}).`));
+    });
     const started = Date.now();
     (async function wait() {
-      if (!server) return undefined;
-      if (await docketUp()) return resolve();
+      if (server !== child) return undefined;
+      if (await docketUp()) { up = true; return resolve(); }
       if (Date.now() - started > 20000) return reject(new Error(out.trim() || 'The server did not start.'));
       setTimeout(wait, 300);
     })();
@@ -155,6 +163,42 @@ async function portFree() {
 function stopServer() {
   if (server) { server.kill(); server = null; }
 }
+
+// Stops the server this app started and resolves once it has exited.
+function stopServerAndWait() {
+  const child = server;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => { child.once('exit', resolve); child.kill(); });
+}
+
+// Restart docket (the page's start menu): the services docket started are detached and keep running;
+// the new server picks them up. One restart at a time; the window reloads with the new server.
+const restartServer = makeRestarter({ stop: stopServerAndWait, isFree: async () => !(await port.portHolder(PORT)), start: startServer });
+let restarting = false;
+async function restartDocket() {
+  if (restarting) return;
+  restarting = true;
+  try {
+    const r = await restartServer();
+    // Still taken: say what holds it, with Try again (never stopping it), then start.
+    if (r.error === 'port_busy') {
+      if (!(await portFree())) return app.quit();
+      await startServer();
+    }
+    if (win) win.webContents.reload();
+  } catch (e) {
+    dialog.showErrorBox('docket', `docket could not start again.\n\n${e.message}`);
+    app.quit();
+  } finally {
+    restarting = false;
+  }
+}
+// Only docket's own page may ask (not a tool's page in a webview).
+ipcMain.handle('docket:restart', (e) => {
+  if (!win || e.sender !== win.webContents || !isPortal(e.senderFrame?.url || '')) return false;
+  restartDocket();
+  return true;
+});
 
 function createWindow(url) {
   win = new BrowserWindow({
@@ -231,7 +275,7 @@ if (!app.requestSingleInstanceLock()) {
     // docket's window sends the key with each of its requests to docket. Tools' webviews and the
     // browser window are other web contents, so they never send it.
     session.defaultSession.webRequest.onBeforeSendHeaders((d, cb) => {
-      if (win && d.webContentsId === win.webContents.id && isPortal(d.url)) d.requestHeaders['X-Docket-Key'] = KEY;
+      if (win && d.webContentsId === win.webContents.id && isPortal(d.url)) d.requestHeaders['X-Docket-Key'] = key;
       cb({ requestHeaders: d.requestHeaders });
     });
     try {

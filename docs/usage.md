@@ -33,6 +33,10 @@ A folder with no server of its own (HTML pages, PDFs, a single-page tool) can st
 
 **Restart** (in a tool's window title bar, its icon's right-click menu, and the service list) stops the server as **Stop** does, waits until its port is free, and starts it again with the same command, in one click. It works wherever both Stop and Start work, also for a server started outside docket and for `docker compose up`. While it runs, the tool shows "Restarting" and another click does nothing. If the port is still taken 15 seconds after stopping, docket does not start it again and says so.
 
+### Restarting docket
+
+**Restart docket** in the docket menu (the button at the left of the taskbar) stops docket's own server, waits until its port is free, starts it again with a new key, and reloads the window. The page says it is restarting meanwhile, and another click does nothing. The servers docket started keep running and are picked up again. If another program takes the port in between, docket says which one, with **Try again**. docket itself is never a service: its own address can't be added, so it is never started or stopped like one.
+
 ### Opening a tool
 
 docket shows a desktop: each registered tool is an icon, with a dot for its state (running, starting, not responding). Double-click an icon, or select it and press Enter, to open the tool in a window. A tool that is not running shows a button to start it there. Right-click an icon to start, stop or edit it. Windows can be moved by their title bar, resized from any edge, maximized and minimized to the taskbar at the bottom. The open windows and their places are remembered in this browser. The picture of an icon is the tool's own icon, or one of the pixel pictures you can pick when editing the tool. docket keeps a copy of a tool's own icon, so it still shows while the tool is stopped.

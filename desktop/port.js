@@ -29,15 +29,17 @@ function canListen(port) {
 // that asks for the desktop app) has the title "docket".
 function looksLikeDocket(port, timeout = 1500) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/', headers: { host: `127.0.0.1:${port}` }, timeout }, (res) => {
+    // Always close the connection when done, so the other program's socket is not left half open.
+    const done = (v) => { resolve(v); req.destroy(); };
+    const req = http.get({ host: '127.0.0.1', port, path: '/', agent: false, headers: { host: `127.0.0.1:${port}` }, timeout }, (res) => {
       let body = '';
       res.setEncoding('utf8');
-      res.on('data', (c) => { body += c; if (body.length > 65536) req.destroy(); });
-      res.on('end', () => resolve(/<title>\s*docket\s*<\/title>/i.test(body)));
-      res.on('error', () => resolve(false));
+      res.on('data', (c) => { body += c; if (body.length > 65536) done(false); });
+      res.on('end', () => done(/<title>\s*docket\s*<\/title>/i.test(body)));
+      res.on('error', () => done(false));
     });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(false));
+    req.on('timeout', () => done(false));
+    req.on('error', () => done(false));
   });
 }
 

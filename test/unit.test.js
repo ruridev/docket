@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { parseNetstat, parseLsof } from '../server/ports.js';
 import { titleOf, iconOf, probe } from '../server/page.js';
-import { validateService, validateDesktop, portOf } from '../server/store.js';
+import { validateService, validateDesktop, portOf, isOwnAddress } from '../server/store.js';
 import { parseTasklist, simplifyCommand, guessLaunch, folderCommands, projectRoot, descendants, safeCommand, startTimeOf, stillOurs } from '../server/procs.js';
 import { takeKey, hasKey } from '../server/key.js';
 import { serviceEnv, Runner, stoppable, isCompose } from '../server/runner.js';
@@ -297,4 +297,13 @@ test('restart stops at a failed stop', async () => {
   runner.stop = async () => ({ error: 'not_stoppable' });
   runner.start = async () => assert.fail('started after a failed stop');
   assert.deepEqual(await runner.restart('x'), { error: 'not_stoppable' });
+});
+
+test("isOwnAddress is docket's port on this PC only", () => {
+  assert.equal(isOwnAddress('http://127.0.0.1:4600', 4600), true);
+  assert.equal(isOwnAddress('http://localhost:4600/x', 4600), true);
+  assert.equal(isOwnAddress('http://[::1]:4600', 4600), true);
+  assert.equal(isOwnAddress('http://127.0.0.1:4601', 4600), false);
+  assert.equal(isOwnAddress('http://example.com:4600', 4600), false);
+  assert.equal(isOwnAddress('not a url', 4600), false);
 });

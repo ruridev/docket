@@ -57,14 +57,14 @@ const effectiveUrl = (s) => (!s.up && run(s)?.movedTo ? movedUrl(s) : s.url);
 // Restarts the page has asked for and not heard back from yet (the server also reports s.restarting).
 const pendingRestart = new Set();
 const isRestarting = (s) => !!s.restarting || pendingRestart.has(s.id);
-const canStart = (s) => !!s.cmd && !isLive(s) && !(run(s)?.alive) && !isRestarting(s);
+const canStart = (s) => !s.self && !!s.cmd && !isLive(s) && !(run(s)?.alive) && !isRestarting(s);
 // Without a start command the portal can't start it: show the button disabled, with a tooltip.
 function startBtn(s, cls, label) {
   if (canStart(s)) return `<button class="btn${cls}" type="button" data-start="${s.id}">${esc(label)}</button>`;
   if (s.cmd || isLive(s) || run(s)?.alive) return '';
   return `<span class="btn-wrap" title="${esc(tr('runManual'))}"><button class="btn${cls}" type="button" disabled>${esc(label)}</button></span>`;
 }
-const canStop = (s) => !isRestarting(s) && (run(s) ? run(s).alive && run(s).phase !== 'stopping' : isLive(s));
+const canStop = (s) => !s.self && !isRestarting(s) && (run(s) ? run(s).alive && run(s).phase !== 'stopping' : isLive(s));
 // Restart = Stop, then Start with the same command: only where both work.
 const canRestart = (s) => !!s.cmd && canStop(s);
 const portOf = (url) => { try { const u = new URL(url); return Number(u.port || (u.protocol === 'https:' ? 443 : 80)); } catch { return null; } };
@@ -826,6 +826,7 @@ function showMenu(m, x, y) {
       <button type="button" role="menuitem" data-act="add">${esc(tr('register'))}…</button>
       <button type="button" role="menuitem" data-list="all">${esc(tr('listTitle'))}</button>
       <button type="button" role="menuitem" data-act="settings">${esc(tr('settings'))}</button>
+      ${window.docketDesktop?.restart ? `<button type="button" role="menuitem" data-act="restartDocket">${esc(tr('restartDocket'))}</button>` : ''}
       <hr><a role="menuitem" href="https://github.com/ruridev/docket" target="_blank" rel="noopener noreferrer">GitHub</a>`;
   } else if (m.kind === 'desk') {
     items = `<button type="button" role="menuitem" data-new-folder="${m.cell.c},${m.cell.r}">${esc(tr('newFolder'))}</button>
@@ -1100,7 +1101,7 @@ async function saveEdit(e) {
   const res = id ? await api(`/api/services/${id}`, { method: 'PUT', body }) : await api('/api/services', { method: 'POST', body });
   if (!res.ok) {
     const err = $('#formErr');
-    const key = { name: 'errName', url: 'errUrl', folder: 'errFolder' }[res.data.error];
+    const key = { name: 'errName', url: 'errUrl', folder: 'errFolder', own_address: 'errOwnAddress' }[res.data.error];
     err.hidden = false;
     err.textContent = key ? tr(key) : tr('errGeneric', { message: res.data.error || res.status });
     return;
@@ -1321,6 +1322,7 @@ document.addEventListener('click', async (e) => {
     case 'close': return closeModal();
     case 'settings': return openSettings();
     case 'arrange': return arrangeIcons();
+    case 'restartDocket': return restartDocket();
     case 'add': return openEdit(null);
     case 'delete': return deleteService();
     case 'retry': return refresh();
@@ -1360,8 +1362,23 @@ function render() {
   if (modal?.type === 'list') renderList();
 }
 
+// Restart docket itself (desktop app): its server stops and starts again, then the window reloads.
+// Until then the page shows that and stops asking the server; a second click does nothing.
+let docketRestarting = false;
+async function restartDocket() {
+  if (docketRestarting) return;
+  docketRestarting = true;
+  clearTimeout(pollTimer);
+  closeMenu();
+  modal = { type: 'restarting' };
+  $('#modal').innerHTML = `<div class="overlay"><section class="dlg" role="alertdialog" aria-busy="true" aria-label="${esc(tr('restartingDocket'))}">
+    <div class="dlg-body"><p>${esc(tr('restartingDocket'))}</p></div></section></div>`;
+  if (!(await window.docketDesktop.restart().catch(() => false))) { docketRestarting = false; closeModal(); refresh(); }
+}
+
 async function refresh() {
   clearTimeout(pollTimer);
+  if (docketRestarting) return;
   try {
     const { ok, data } = await api('/api/services');
     if (ok) services = data.services;

@@ -61,6 +61,14 @@ export function validateDesktop(input) {
   return { value: { cells, folders } };
 }
 
+/** True when the address is docket's own server (a loopback name and docket's port). */
+export function isOwnAddress(url, port) {
+  try {
+    const u = new URL(url);
+    return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) && portOf(url) === port;
+  } catch { return false; }
+}
+
 export function portOf(url) {
   try {
     const u = new URL(url);
