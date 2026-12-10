@@ -14,13 +14,16 @@ const LAUNCH = path.join(ROOT, 'server', 'launch.js');
 const IS_WIN = process.platform === 'win32';
 const WATCH_MS = 90_000; // how long to wait for the port after starting
 const MOVED_GRACE_MS = 4_000; // a different port counts as "moved" after this long without the expected one
+const RESTART_WAIT_MS = 15_000; // how long a restart waits for the port to be free after stopping
 const TAIL_BYTES = 64 * 1024; // how much of the end of a log the UI reads
 
 export class Runner {
-  constructor(store, logDir) {
+  constructor(store, logDir, { restartWaitMs = RESTART_WAIT_MS } = {}) {
     this.store = store;
     this.logDir = logDir;
     this.watching = new Map(); // id -> timer
+    this.restarting = new Set(); // ids being restarted
+    this.restartWaitMs = restartWaitMs;
   }
 
   /** What the UI needs to know about the portal-started process of a service. */
@@ -126,6 +129,38 @@ export class Runner {
     if (procStart && cur && cur.pid === child.pid) this.store.setRun(id, { ...cur, procStart });
     this.watch(id);
     return { ok: true, pid: child.pid };
+  }
+
+  /**
+   * Stops a service, waits until its port is free, and starts it again with its command. Stopping works
+   * as Stop does (also for a service started outside the portal). A second restart of the same service
+   * while one runs is refused.
+   */
+  async restart(id) {
+    const s = this.store.get(id);
+    if (!s) return { error: 'not_found' };
+    if (!s.folder || !s.cmd) return { error: 'no_command' };
+    if (!fs.existsSync(s.folder)) return { error: 'no_folder' };
+    if (this.restarting.has(id)) return { error: 'restarting' };
+    this.restarting.add(id);
+    try {
+      const stopped = await this.stop(id);
+      if (stopped.error) return stopped;
+      const port = portOf(s.url);
+      const end = Date.now() + this.restartWaitMs;
+      while (await this.portBusy(port)) {
+        if (Date.now() >= end) return { error: 'port_busy', port, seconds: Math.round(this.restartWaitMs / 1000) };
+        await sleep(250);
+      }
+      return await this.start(id);
+    } finally {
+      this.restarting.delete(id);
+    }
+  }
+
+  /** True while any process on this PC listens on the port. */
+  async portBusy(port) {
+    return (await listListening()).some((r) => r.port === port);
   }
 
   /** Follows a starting service until its port opens, it opens another port, or it ends. */

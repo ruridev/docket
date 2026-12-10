@@ -268,3 +268,38 @@ test('an error page does not stick as the service icon', async () => {
     srv.close();
   }
 });
+
+test('restart stops a service and starts it again with its command; a second click meanwhile is refused', { timeout: 90000 }, async () => {
+  const port = await freePort();
+  const s = (await call('/api/services', { method: 'POST', body: { name: 'R', url: `http://127.0.0.1:${port}`, folder: FIX, cmd: `node web.js ${port}` } })).data.service;
+  assert.equal((await call(`/api/services/${s.id}/start`, { method: 'POST', body: {} })).status, 200);
+  const first = await waitFor(async () => { const x = await getSvc(s.id); return x.up && x.run?.phase === 'running' && x.run; });
+  const second = (async () => { await sleep(50); return call(`/api/services/${s.id}/restart`, { method: 'POST', body: {} }); })();
+  const r = await call(`/api/services/${s.id}/restart`, { method: 'POST', body: {} });
+  assert.equal(r.status, 200);
+  const again = await second;
+  assert.equal(again.status, 409);
+  assert.equal(again.data.error, 'restarting');
+  const now = await waitFor(async () => { const x = await getSvc(s.id); return x.up && x.run?.phase === 'running' && x; });
+  assert.notEqual(now.run.pid, first.pid);
+  assert.equal(now.restarting, false);
+  await call(`/api/services/${s.id}/stop`, { method: 'POST' });
+});
+
+test('restart also works for a server started outside docket', { timeout: 90000 }, async () => {
+  const port = await freePort();
+  const ext = spawn(process.execPath, [path.join(FIX, 'web.js'), String(port)], { stdio: 'ignore' });
+  outside.push(ext);
+  await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${port}/`)).ok; } catch { return false; } });
+  const s = (await call('/api/services', { method: 'POST', body: { name: 'X', url: `http://127.0.0.1:${port}`, folder: FIX, cmd: `node web.js ${port}` } })).data.service;
+  assert.equal((await call(`/api/services/${s.id}/restart`, { method: 'POST', body: {} })).status, 200);
+  await waitFor(() => ext.exitCode !== null || ext.signalCode !== null, 10000);
+  const now = await waitFor(async () => { const x = await getSvc(s.id); return x.up && x.run?.phase === 'running' && x; });
+  assert.notEqual(now.run.pid, ext.pid);
+  await call(`/api/services/${s.id}/stop`, { method: 'POST' });
+});
+
+test('restart without a command is refused before anything stops', async () => {
+  const s = (await call('/api/services', { method: 'POST', body: { name: 'N', url: 'http://127.0.0.1:1' } })).data.service;
+  assert.equal((await call(`/api/services/${s.id}/restart`, { method: 'POST', body: {} })).data.error, 'no_command');
+});

@@ -54,20 +54,26 @@ function movedUrl(s) {
 }
 const isLive = (s) => s.up || (!!run(s)?.movedTo && run(s).alive);
 const effectiveUrl = (s) => (!s.up && run(s)?.movedTo ? movedUrl(s) : s.url);
-const canStart = (s) => !!s.cmd && !isLive(s) && !(run(s)?.alive);
+// Restarts the page has asked for and not heard back from yet (the server also reports s.restarting).
+const pendingRestart = new Set();
+const isRestarting = (s) => !!s.restarting || pendingRestart.has(s.id);
+const canStart = (s) => !!s.cmd && !isLive(s) && !(run(s)?.alive) && !isRestarting(s);
 // Without a start command the portal can't start it: show the button disabled, with a tooltip.
 function startBtn(s, cls, label) {
   if (canStart(s)) return `<button class="btn${cls}" type="button" data-start="${s.id}">${esc(label)}</button>`;
   if (s.cmd || isLive(s) || run(s)?.alive) return '';
   return `<span class="btn-wrap" title="${esc(tr('runManual'))}"><button class="btn${cls}" type="button" disabled>${esc(label)}</button></span>`;
 }
-const canStop = (s) => (run(s) ? run(s).alive && run(s).phase !== 'stopping' : isLive(s));
+const canStop = (s) => !isRestarting(s) && (run(s) ? run(s).alive && run(s).phase !== 'stopping' : isLive(s));
+// Restart = Stop, then Start with the same command: only where both work.
+const canRestart = (s) => !!s.cmd && canStop(s);
 const portOf = (url) => { try { const u = new URL(url); return Number(u.port || (u.protocol === 'https:' ? 443 : 80)); } catch { return null; } };
 
 const TINTS = ['#0969da', '#1a7f37', '#8250df', '#bc4c00', '#bf3989', '#0a7b83', '#6e7781', '#9a6700'];
 const tintOf = (name) => TINTS[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % TINTS.length];
 
 function statusOf(s) {
+  if (isRestarting(s)) return { cls: 'starting', label: tr('restarting') };
   if (isLive(s)) return { cls: 'up', label: tr('up') };
   if (isStarting(s)) return { cls: 'starting', label: tr('starting') };
   return { cls: '', label: tr('down') };
@@ -474,6 +480,7 @@ const winIcon = {
 const toolIcon = {
   log: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 10l2 2-2 2M12 14h4"/></svg>',
   reload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>',
+  restart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6"/><path d="M7.5 6.3a8 8 0 1 0 9 0"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 5l-7 7 7 7"/></svg>',
   forward: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 5l7 7-7 7"/></svg>',
   tab: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
@@ -532,7 +539,7 @@ function renderWindows() {
     const st = statusOf(s);
     setHtml($('.win-ico', el), iconHtml(s));
     setHtml($('.win-title', el), `<span class="dot ${st.cls}" title="${esc(st.label)}"></span><span class="win-name">${esc(s.name)}</span>`);
-    setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}
+    setHtml($('.win-tools', el), `<button class="wtool" type="button" data-vact="back" title="${esc(tr('back'))}" aria-label="${esc(tr('back'))}">${toolIcon.back}</button><button class="wtool" type="button" data-vact="forward" title="${esc(tr('forward'))}" aria-label="${esc(tr('forward'))}">${toolIcon.forward}</button>${run(s) ? `<button class="wtool" type="button" data-log="${s.id}" title="${esc(tr('showLog'))}" aria-label="${esc(tr('showLog'))}">${toolIcon.log}</button>` : ''}${canRestart(s) ? `<button class="wtool" type="button" data-restart="${s.id}" title="${esc(tr('restart'))}" aria-label="${esc(tr('restart'))}">${toolIcon.restart}</button>` : ''}
       <button class="wtool" type="button" data-reload="${s.id}" title="${esc(tr('reload'))}" aria-label="${esc(tr('reload'))}">${toolIcon.reload}</button>`);
     renderWinBody(s, el);
   });
@@ -698,7 +705,9 @@ function renderWinBody(s, el) {
   state.hidden = showFrame;
   if (showFrame) { setHtml(state, ''); return; }
   let box;
-  if (isStarting(s)) {
+  if (isRestarting(s)) {
+    box = `<h2>${esc(tr('restartingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>`;
+  } else if (isStarting(s)) {
     box = `<h2>${esc(tr('startingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>
       <pre class="log">${esc(logs.get(s.id) || `> ${s.cmd}`)}</pre>
       <div class="actions center"><button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button></div>`;
@@ -836,6 +845,7 @@ function showMenu(m, x, y) {
       <div class="menu-state"><span class="dot ${st.cls}"></span>${esc(st.label)}</div>
       ${canStart(s) ? `<button type="button" role="menuitem" data-start="${s.id}">▶ ${esc(tr('run'))}</button>` : ''}
       ${canStop(s) ? `<button type="button" role="menuitem" data-stop="${s.id}">■ ${esc(tr('stop'))}</button>` : ''}
+      ${canRestart(s) ? `<button type="button" role="menuitem" data-restart="${s.id}">↻ ${esc(tr('restart'))}</button>` : ''}
       ${run(s) ? `<button type="button" role="menuitem" data-log="${s.id}">${esc(tr('showLog'))}</button>` : ''}
       <hr>
       <button type="button" role="menuitem" data-edit="${s.id}">${esc(tr('edit'))}…</button>`;
@@ -924,7 +934,8 @@ function closeModal() {
 // A service card in the list dialog.
 function cardHtml(s) {
   const st = statusOf(s);
-  const stop = canStop(s) ? `<button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button>` : '';
+  const stop = (canRestart(s) ? `<button class="btn" type="button" data-restart="${s.id}">${esc(tr('restart'))}</button>` : '')
+    + (canStop(s) ? `<button class="btn" type="button" data-stop="${s.id}">${esc(tr('stop'))}</button>` : '');
   return `<article class="card${activeId() === s.id ? ' cur' : ''}">
     <div class="card-head">${iconHtml(s)}
       <div><h3 title="${esc(s.name)}">${esc(s.name)}</h3><span class="addr mono">${esc(s.url)}</span></div>
@@ -1205,6 +1216,31 @@ async function start(id, opts = {}) {
   await refresh();
 }
 
+// One click: the server stops the service, waits for its port, and starts it again. A second click on
+// the same service meanwhile does nothing.
+async function restart(id) {
+  if (pendingRestart.has(id)) return;
+  pendingRestart.add(id);
+  render();
+  try {
+    const res = await api(`/api/services/${id}/restart`, { method: 'POST', body: {} });
+    if (res.status === 409 && res.data.conflict) return openConflict(id, res.data.conflict);
+    if (!res.ok && res.data.error !== 'restarting') {
+      const s = svc(id);
+      const e = res.data.error;
+      toast(e === 'port_busy' ? tr('errPortBusy', { port: res.data.port, seconds: res.data.seconds })
+        : e === 'not_stoppable' ? tr('errNotStoppable')
+        : e === 'no_folder' ? tr('errNoFolder', { folder: s?.folder || '' })
+        : e === 'no_command' ? tr('errNoCommand')
+        : tr('errGeneric', { message: e || res.status }));
+    }
+    logs.delete(id);
+  } finally {
+    pendingRestart.delete(id);
+    await refresh();
+  }
+}
+
 async function stop(id) {
   const res = await api(`/api/services/${id}/stop`, { method: 'POST' });
   if (!res.ok) toast(res.data.error === 'not_stoppable' ? tr('errNotStoppable') : tr('errGeneric', { message: res.data.error || res.status }));
@@ -1255,6 +1291,7 @@ document.addEventListener('click', async (e) => {
   if (d.edit) return openEdit(d.edit);
   if (d.start) { if (modal?.type === 'list') closeModal(); return start(d.start); }
   if (d.stop) return stop(d.stop);
+  if (d.restart) return restart(d.restart);
   if (d.log) return openLog(d.log);
   if (d.glyphPick !== undefined) return pickGlyph(d.glyphPick);
   if (d.cmd !== undefined && t.classList.contains('chip')) { field('cmd').value = d.cmd; return updateCmdBox(); }

@@ -275,3 +275,26 @@ test('hasKey compares the request header with the key', () => {
   assert.equal(hasKey({ headers: {} }, key), false);
   assert.equal(hasKey({ headers: { 'x-docket-key': '' } }, ''), false, 'no key means no access');
 });
+
+test('restart gives up with port_busy when the port stays taken, and never starts', async () => {
+  const store = { get: () => ({ id: 'x', url: 'http://127.0.0.1:5', folder: os.tmpdir(), cmd: 'node x.js' }) };
+  const runner = new Runner(store, os.tmpdir(), { restartWaitMs: 300 });
+  const calls = [];
+  runner.stop = async () => { calls.push('stop'); return { ok: true }; };
+  runner.start = async () => { calls.push('start'); return { ok: true }; };
+  runner.portBusy = async () => true;
+  assert.deepEqual(await runner.restart('x'), { error: 'port_busy', port: 5, seconds: 0 });
+  assert.deepEqual(calls, ['stop']);
+  assert.equal(runner.restarting.has('x'), false);
+  runner.portBusy = async () => false;
+  assert.deepEqual(await runner.restart('x'), { ok: true });
+  assert.deepEqual(calls, ['stop', 'stop', 'start']);
+});
+
+test('restart stops at a failed stop', async () => {
+  const store = { get: () => ({ id: 'x', url: 'http://127.0.0.1:5', folder: os.tmpdir(), cmd: 'node x.js' }) };
+  const runner = new Runner(store, os.tmpdir());
+  runner.stop = async () => ({ error: 'not_stoppable' });
+  runner.start = async () => assert.fail('started after a failed stop');
+  assert.deepEqual(await runner.restart('x'), { error: 'not_stoppable' });
+});

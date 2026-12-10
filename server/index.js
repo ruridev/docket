@@ -63,7 +63,7 @@ async function serviceStatus(s) {
       if (image) store.setIcon(s.id, image);
     }
   }
-  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', run: runner.info(s.id) };
+  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', run: runner.info(s.id), restarting: runner.restarting.has(s.id) };
 }
 
 // ---------- HTTP plumbing ----------
@@ -169,6 +169,13 @@ async function api(req, res, url) {
       const r = await runner.start(id, { stopOwner: !!body.stopOwner });
       if (r.conflict) return send(res, 409, r);
       if (r.error) return send(res, 400, r);
+      return send(res, 200, r);
+    }
+    if (action === 'restart' && m === 'POST') {
+      pageCache.delete(s.url); // a restart may change its icon
+      const r = await runner.restart(id);
+      if (r.conflict) return send(res, 409, r);
+      if (r.error) return send(res, r.error === 'restarting' ? 409 : 400, r);
       return send(res, 200, r);
     }
     if (action === 'stop' && m === 'POST') {
