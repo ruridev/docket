@@ -52,21 +52,6 @@ export class Runner {
     } catch { return ''; } finally { if (fd !== undefined) fs.closeSync(fd); }
   }
 
-  /**
-   * The account setup code a running service printed for one of these ports, or ''. Tools with a
-   * sign-in (docket-jobs, docket-gits) print `Create the account: http://127.0.0.1:<port>/?setup=<code>`
-   * at start, and the log is rewritten on each start, so the beginning of the log is enough.
-   */
-  setupCode(id, ports) {
-    let fd;
-    try {
-      fd = fs.openSync(this.logFile(id), 'r');
-      const buf = Buffer.alloc(Math.min(fs.fstatSync(fd).size, TAIL_BYTES));
-      fs.readSync(fd, buf, 0, buf.length, 0);
-      return setupCodeIn(buf.toString('utf8'), ports);
-    } catch { return ''; } finally { if (fd !== undefined) fs.closeSync(fd); }
-  }
-
   /** Who holds the port: a service the portal started, or another program. Null when free. */
   async portOwner(port, exceptId) {
     const rows = (await listListening()).filter((r) => r.port === port);
@@ -238,15 +223,6 @@ export class Runner {
     for (let i = 0; i < 20 && pids.some(isAlive); i++) await sleep(150);
     return { ok: true };
   }
-}
-
-const SETUP_LINK = /\bhttps?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)\/[^\s?#]*\?setup=([0-9A-Za-z_-]{6,128})\b/g;
-
-/** The last setup code in a log for a link on one of these ports, or ''. */
-export function setupCodeIn(text, ports) {
-  let code = '';
-  for (const m of String(text).matchAll(SETUP_LINK)) if (ports.includes(Number(m[1]))) code = m[2];
-  return code;
 }
 
 const LOOPBACK_URL = /^(localhost|127\.0\.0\.1|\[::1\])$/;

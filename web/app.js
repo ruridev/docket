@@ -723,7 +723,7 @@ function renderWinBody(s, el) {
   let box;
   if (isLive(s)) {
     box = `<h2>${esc(s.name)}</h2><p>${esc(tr('frameBlocked', { name: s.name }))}</p>
-      <a class="btn btn-primary" href="${esc(setupLink(s) || effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
+      <a class="btn btn-primary" href="${esc(effectiveUrl(s))}" target="_blank" rel="noopener">${esc(tr('openNewTab'))}</a>`;
   } else if (isStarting(s)) {
     box = `<h2>${esc(tr('startingTitle', { name: s.name }))}</h2><p>${esc(tr('startingText', { port: s.port }))}</p>
       <pre class="log">${esc(logs.get(s.id) || `> ${s.cmd}`)}</pre>
@@ -913,33 +913,9 @@ document.addEventListener('dblclick', (e) => {
 });
 
 // ---------- framed tools ----------
-// A tool with a sign-in prints a setup link with a code when it has no account yet (the server finds it
-// in the log as s.setup). Its page is opened once with that link, so the code is filled in; the codes
-// already used are kept in this browser, so a later reload opens the tool's own address.
-const SETUP_KEY = 'docket-portal-setup-used';
-const setupUsed = new Set((() => { try { return JSON.parse(localStorage.getItem(SETUP_KEY)) || []; } catch { return []; } })());
-
-function setupLink(s) {
-  if (!s.setup || setupUsed.has(s.setup)) return '';
-  try {
-    const u = new URL(frameUrl(s));
-    u.searchParams.set('setup', s.setup);
-    return u.href;
-  } catch { return ''; }
-}
-
-function takeSetup(s) {
-  const link = setupLink(s);
-  if (!link) return '';
-  setupUsed.add(s.setup);
-  try { localStorage.setItem(SETUP_KEY, JSON.stringify([...setupUsed].slice(-20))); } catch { /* ignore */ }
-  return link;
-}
-
 // The frame is made once inside its window and never moved: moving an iframe in the page reloads it.
 function ensureFrame(s, box) {
   const src = frameUrl(s);
-  const setup = takeSetup(s);
   let f = frames.get(s.id);
   if (!f) {
     let el;
@@ -959,13 +935,13 @@ function ensureFrame(s, box) {
       el.addEventListener('load', () => el.contentWindow?.postMessage({ type: 'docket:portal' }, '*'));
     }
     el.title = s.name;
-    el.src = setup || src;
+    el.src = src;
     box.appendChild(el);
     f = { el, src, wasUp: true };
     frames.set(s.id, f);
-  } else if (setup || f.src !== src || !f.wasUp) {
-    // A new setup link, the address changed, or the server came back: load it again.
-    f.el.src = setup || src;
+  } else if (f.src !== src || !f.wasUp) {
+    // The address changed, or the server came back: load it again.
+    f.el.src = src;
     f.src = src;
     f.url = undefined;
     f.wasUp = true;
@@ -1042,7 +1018,7 @@ function openEdit(id) {
     <div class="dlg-head"><h2>${esc(tr(s ? 'editTitle' : 'newTitle'))}</h2><span class="grow"></span>
       <button class="icon-btn" type="button" data-act="close" aria-label="${esc(tr('close'))}">${closeIcon}</button></div>
     <div class="dlg-body">
-      <label class="field">${esc(tr('fName'))}<input name="name" value="${esc(v.name)}" placeholder="docket-gits" autocomplete="off"></label>
+      <label class="field">${esc(tr('fName'))}<input name="name" value="${esc(v.name)}" placeholder="my-app" autocomplete="off"></label>
       <label class="field">${esc(tr('fUrl'))}<input name="url" value="${esc(v.url)}" placeholder="http://localhost:3000" autocomplete="off" spellcheck="false"></label>
       <p class="note warn" id="dupNote" hidden></p>
       <label class="field">${esc(tr('fFolder'))}<input name="folder" class="mono" value="${esc(v.folder)}" placeholder="C:\\Users\\me\\workspace\\my-app" autocomplete="off" spellcheck="false"></label>

@@ -8,7 +8,7 @@ import { parseNetstat, parseLsof } from '../server/ports.js';
 import { titleOf, iconOf, blocksFraming, probe } from '../server/page.js';
 import { validateService, validateDesktop, portOf } from '../server/store.js';
 import { parseTasklist, simplifyCommand, guessLaunch, folderCommands, projectRoot, descendants, safeCommand, startTimeOf, stillOurs } from '../server/procs.js';
-import { serviceEnv, Runner, stoppable, isCompose, setupCodeIn } from '../server/runner.js';
+import { serviceEnv, Runner, stoppable, isCompose } from '../server/runner.js';
 import { spawn } from 'node:child_process';
 
 test('services do not inherit the portal port', () => {
@@ -20,14 +20,14 @@ test('parseNetstat keeps only listening TCP rows, in any language', () => {
   const text = [
     '  Proto  Local Address          Foreign Address        State           PID',
     '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       2424',
-    '  TCP    127.0.0.1:4649         0.0.0.0:0              ABHOEREN        100',
-    '  TCP    127.0.0.1:50000        127.0.0.1:4649         ESTABLISHED     7',
+    '  TCP    127.0.0.1:3000         0.0.0.0:0              ABHOEREN        100',
+    '  TCP    127.0.0.1:50000        127.0.0.1:3000         ESTABLISHED     7',
     '  TCP    [::1]:5173             [::]:0                 LISTENING       200',
     '  UDP    0.0.0.0:5353           *:*                                    9',
   ].join('\r\n');
   assert.deepEqual(parseNetstat(text), [
     { host: '0.0.0.0', port: 135, pid: 2424 },
-    { host: '127.0.0.1', port: 4649, pid: 100 },
+    { host: '127.0.0.1', port: 3000, pid: 100 },
     { host: '::1', port: 5173, pid: 200 },
   ]);
 });
@@ -51,13 +51,13 @@ test('titleOf and iconOf read the page head', () => {
   assert.equal(titleOf(html), 'My & App');
   assert.equal(iconOf(html, 'http://localhost:3000'), 'http://localhost:3000/static/i.png');
   assert.equal(iconOf('<link rel="icon" href="data:image/svg+xml,%3Csvg%3E">', 'http://x:1'), 'data:image/svg+xml,%3Csvg%3E');
-  assert.equal(iconOf('<p>no icon</p>', 'http://localhost:8765'), 'http://localhost:8765/favicon.ico');
+  assert.equal(iconOf('<p>no icon</p>', 'http://localhost:8080'), 'http://localhost:8080/favicon.ico');
   // Only web and image data URLs: anything else falls back to /favicon.ico
   // Icons on another host would tell that host you opened the portal: only the page's own origin
   for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'https://cdn.example/i.png', '//cdn.example/i.png', 'http://localhost:4000/i.png']) {
     assert.equal(iconOf(`<link rel="icon" href="${bad}">`, 'http://localhost:3000'), 'http://localhost:3000/favicon.ico', bad);
   }
-  assert.equal(iconOf('<link href="icon.svg" rel="icon" type="image/svg+xml">', 'http://127.0.0.1:8765'), 'http://127.0.0.1:8765/icon.svg');
+  assert.equal(iconOf('<link href="icon.svg" rel="icon" type="image/svg+xml">', 'http://127.0.0.1:8080'), 'http://127.0.0.1:8080/icon.svg');
 });
 
 test('blocksFraming spots X-Frame-Options and frame-ancestors', () => {
@@ -72,8 +72,8 @@ test('validateService checks name, address and folder', () => {
   assert.equal(validateService({ name: 'a', url: 'localhost:1' }).error, 'url');
   assert.equal(validateService({ name: 'a', url: 'ftp://x' }).error, 'url');
   assert.equal(validateService({ name: 'a', url: 'http://localhost:1', folder: 'rel/dir' }).error, 'folder');
-  const v = validateService({ name: ' A ', url: 'http://localhost:4649/', folder: '', cmd: 'npm start' }).value;
-  assert.deepEqual(v, { name: 'A', url: 'http://localhost:4649', desc: '', folder: '', cmd: '', glyph: '' });
+  const v = validateService({ name: ' A ', url: 'http://localhost:3000/', folder: '', cmd: 'npm start' }).value;
+  assert.deepEqual(v, { name: 'A', url: 'http://localhost:3000', desc: '', folder: '', cmd: '', glyph: '' });
   assert.equal(validateService({ name: 'a', url: 'http://localhost:1', glyph: 'music' }).value.glyph, 'music');
   assert.equal(validateService({ name: 'a', url: 'http://localhost:1', glyph: '<svg>' }).error, 'glyph');
   assert.equal(portOf('http://localhost'), 80);
@@ -167,24 +167,6 @@ test('tail reads only the end of a big log', () => {
   assert.equal(runner.tail('x', 2), 'line 19998\nline 19999');
   assert.equal(runner.tail('x', 1e6).split('\n').length < 20000, true);
   assert.equal(runner.tail('missing'), '');
-});
-
-test('setupCodeIn finds the setup link for the service port only', () => {
-  const log = '> npm start\ndocket-jobs: http://127.0.0.1:8765\nCreate the account: http://127.0.0.1:8765/?setup=a1b2c3d4e5f6\n';
-  assert.equal(setupCodeIn(log, [8765]), 'a1b2c3d4e5f6');
-  assert.equal(setupCodeIn(log, [4649]), '', 'a link for another port is not this service');
-  assert.equal(setupCodeIn('Create the account: http://localhost:4649/app/?setup=00ff00ff', [4649]), '00ff00ff');
-  assert.equal(setupCodeIn('see https://example.com:4649/?setup=abcdef12', [4649]), '', 'only a link on this PC');
-  assert.equal(setupCodeIn('no link here', [8765]), '');
-  assert.equal(setupCodeIn(`${log}Create the account: http://127.0.0.1:8765/?setup=999999aaaaaa\n`, [8765]), '999999aaaaaa', 'the last one wins');
-});
-
-test('setupCode reads the link from the start of the service log', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-'));
-  fs.writeFileSync(path.join(dir, 'x.log'), 'Create the account: http://127.0.0.1:4649/?setup=abc123abc123\n' + 'noise\n'.repeat(50000));
-  const runner = new Runner(null, dir);
-  assert.equal(runner.setupCode('x', [4649]), 'abc123abc123');
-  assert.equal(runner.setupCode('missing', [4649]), '');
 });
 
 test('probe gives up on a server that drips bytes', async () => {
