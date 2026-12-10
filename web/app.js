@@ -22,19 +22,12 @@ const DESKTOP = !!window.docketDesktop?.webview;
 const logs = new Map(); // id -> text
 let pollTimer = 0;
 
-// The API token from sign-in, kept in this origin's storage (cookies alone are shared with every localhost port)
-const apiToken = () => { try { return localStorage.getItem('docket-token') || '1'; } catch { return '1'; } };
-// Signed out, or the cookie is valid but this browser has no token: drop the cookie so the page shows the sign-in form
-const signedOut = (header) => fetch('/api/auth/logout', { method: 'POST', headers: { [header]: '1' } }).catch(() => {}).then(() => { location.reload(); return new Promise(() => {}); });
-
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
-    headers: { 'X-Docket-Portal': apiToken(), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: opts.body ? { 'Content-Type': 'application/json' } : {},
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  // Signed out (or the session ran out): reloading shows the sign-in page.
-  if (res.status === 401) return signedOut('X-Docket-Portal');
   let data = {};
   try { data = await res.json(); } catch { /* empty */ }
   return { status: res.status, ok: res.ok, data };
@@ -833,8 +826,7 @@ function showMenu(m, x, y) {
       <button type="button" role="menuitem" data-act="add">${esc(tr('register'))}…</button>
       <button type="button" role="menuitem" data-list="all">${esc(tr('listTitle'))}</button>
       <button type="button" role="menuitem" data-act="settings">${esc(tr('settings'))}</button>
-      <hr><a role="menuitem" href="https://github.com/ruridev/docket" target="_blank" rel="noopener noreferrer">GitHub</a>
-      <button type="button" role="menuitem" data-act="signOut">${esc(tr('signOut'))}</button>`;
+      <hr><a role="menuitem" href="https://github.com/ruridev/docket" target="_blank" rel="noopener noreferrer">GitHub</a>`;
   } else if (m.kind === 'desk') {
     items = `<button type="button" role="menuitem" data-new-folder="${m.cell.c},${m.cell.r}">${esc(tr('newFolder'))}</button>
       <button type="button" role="menuitem" data-act="arrange">${esc(tr('arrangeIcons'))}</button>`;
@@ -1150,23 +1142,17 @@ function renderSettings() {
       <nav class="snav" aria-label="${esc(tr('settings'))}">
         <button type="button" class="${pane === 'theme' ? 'on' : ''}" data-pane="theme">${esc(tr('theme'))}</button>
         <button type="button" class="${pane === 'lang' ? 'on' : ''}" data-pane="lang">${esc(tr('language'))}</button>
-        <button type="button" class="${pane === 'account' ? 'on' : ''}" data-pane="account">${esc(tr('account'))}</button>
       </nav>
-      <div class="spane">${pane === 'theme'
-        ? `<h3>${esc(tr('theme'))}</h3><p>${esc(tr('themeHelp'))}</p><div class="theme-grid" role="radiogroup" aria-label="${esc(tr('theme'))}">${cards}</div>`
-        : pane === 'lang'
+      <div class="spane">${pane === 'lang'
         ? `<h3>${esc(tr('language'))}</h3><p>${esc(tr('langHelp'))}</p><div class="radios" role="radiogroup" aria-label="${esc(tr('language'))}">${langs}</div>`
-        : `<h3>${esc(tr('account'))}</h3><p>${esc(tr('signedInAs', { name: modal.user || '' }))}</p>
-          <div><button class="btn" type="button" data-act="signOut">${esc(tr('signOut'))}</button></div>
-          <p>${esc(tr('resetHelp'))}</p><p><code class="mono">node server/index.js --reset-password</code></p>`}
+        : `<h3>${esc(tr('theme'))}</h3><p>${esc(tr('themeHelp'))}</p><div class="theme-grid" role="radiogroup" aria-label="${esc(tr('theme'))}">${cards}</div>`}
       </div>
     </div></section></div>`;
 }
 
 function openSettings() {
-  modal = { type: 'settings', pane: 'theme', user: '' };
+  modal = { type: 'settings', pane: 'theme' };
   renderSettings();
-  api('/api/auth').then((r) => { if (modal?.type === 'settings') { modal.user = r.data.user || ''; renderSettings(); } });
 }
 
 // --- port conflict ---
@@ -1308,7 +1294,6 @@ document.addEventListener('click', async (e) => {
     case 'close': return closeModal();
     case 'settings': return openSettings();
     case 'arrange': return arrangeIcons();
-    case 'signOut': await api('/api/auth/logout', { method: 'POST' }); return location.reload();
     case 'add': return openEdit(null);
     case 'delete': return deleteService();
     case 'retry': return refresh();

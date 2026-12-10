@@ -87,7 +87,7 @@ async function pageMenu(wc, p) {
 // does not know the key, so it does not count.
 async function docketUp() {
   try {
-    const res = await fetch(`${ORIGIN}/api/hello`, { headers: { 'X-Docket-Key': KEY, 'X-Docket-Portal': '1' }, signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${ORIGIN}/api/hello`, { headers: { 'X-Docket-Key': KEY }, signal: AbortSignal.timeout(1500) });
     return res.ok && (await res.json()).name === 'docket';
   } catch { return false; }
 }
@@ -103,8 +103,7 @@ function realNode(env) {
   });
 }
 
-// Starts the server with this PC's Node (the same one `npm start` uses). Resolves with the address to
-// open first: the account setup link when the server prints one.
+// Starts the server with this PC's Node.js. Resolves once it answers.
 async function startServer() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
@@ -113,12 +112,7 @@ async function startServer() {
   return new Promise((resolve, reject) => {
     server = spawn(node, [path.join(ROOT, 'server', 'index.js'), `--port=${PORT}`], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
-    let first = '';
-    const onData = (d) => {
-      out = (out + d).slice(-4000);
-      const setup = out.match(/Create the account: (http:\/\/127\.0\.0\.1:\d+\/\?setup=[\w-]+)/);
-      if (setup) first = setup[1];
-    };
+    const onData = (d) => { out = (out + d).slice(-4000); };
     server.stdout.on('data', onData);
     server.stderr.on('data', onData);
     server.on('error', (e) => reject(e));
@@ -126,7 +120,7 @@ async function startServer() {
     const started = Date.now();
     (async function wait() {
       if (!server) return undefined;
-      if (await docketUp()) return resolve(first || ORIGIN);
+      if (await docketUp()) return resolve();
       if (Date.now() - started > 20000) return reject(new Error(out.trim() || 'The server did not start.'));
       setTimeout(wait, 300);
     })();
@@ -211,7 +205,8 @@ if (!app.requestSingleInstanceLock()) {
       cb({ requestHeaders: d.requestHeaders });
     });
     try {
-      createWindow(await startServer());
+      await startServer();
+      createWindow(ORIGIN);
     } catch (e) {
       dialog.showErrorBox('docket', `docket could not start.\n\n${e.message}`);
       app.quit();

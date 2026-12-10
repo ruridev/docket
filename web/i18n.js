@@ -33,8 +33,6 @@ window.I18N = {
     langHelp: '화면에 쓰는 언어입니다. 이 브라우저에만 저장됩니다.',
     tSystem: '시스템 설정', tLight: '라이트', tDark: '다크', tGreen: '그린', tPixel: '픽셀',
     desktop: '바탕화면', showDesktop: '바탕화면 보기', newFolder: '새 폴더', folderName: '폴더 이름', rename: '이름 바꾸기', deleteFolder: '폴더 삭제', arrangeIcons: '아이콘 자동 정렬', toDesktop: '바탕화면으로 꺼내기', folderEmpty: '비어 있습니다. 아이콘을 여기로 끌어 오세요.', folderCount: '아이콘 {n}개', minimize: '최소화', maximize: '최대화', restore: '원래 크기로', fIcon: '바탕화면 아이콘', iconAuto: '사이트 아이콘', viewer: '브라우저', back: '뒤로', forward: '앞으로', address: '주소', findInPage: '페이지에서 찾기', findPrev: '이전', findNext: '다음',
-    account: '계정', signedInAs: '{name}(으)로 로그인했습니다. 이 PC에만 저장된 계정입니다.', signOut: '로그아웃',
-    resetHelp: '비밀번호를 잊었다면 이 PC에서 아래 명령을 실행하세요. 계정만 지워지고 데이터는 그대로이며, 다시 열면 계정을 새로 만들 수 있습니다.',
   },
   ja: {
     home: 'ポータルのホーム', up: '起動中', down: '応答なし', starting: '起動処理中', switchTitle: 'ほかのサービスに切り替える', register: 'サービスを登録', settings: '設定',
@@ -69,8 +67,6 @@ window.I18N = {
     langHelp: '画面の言語です。このブラウザにだけ保存されます。',
     tSystem: 'システム設定', tLight: 'ライト', tDark: 'ダーク', tGreen: 'グリーン', tPixel: 'ピクセル',
     desktop: 'デスクトップ', showDesktop: 'デスクトップを表示', newFolder: '新しいフォルダー', folderName: 'フォルダー名', rename: '名前を変更', deleteFolder: 'フォルダーを削除', arrangeIcons: 'アイコンを自動整列', toDesktop: 'デスクトップに出す', folderEmpty: '空です。アイコンをここにドラッグしてください。', folderCount: 'アイコン {n} 個', minimize: '最小化', maximize: '最大化', restore: '元のサイズに戻す', fIcon: 'デスクトップのアイコン', iconAuto: 'サイトのアイコン', viewer: 'ブラウザー', back: '戻る', forward: '進む', address: 'アドレス', findInPage: 'ページ内を検索', findPrev: '前へ', findNext: '次へ',
-    account: 'アカウント', signedInAs: '{name} でサインインしています。この PC にだけ保存されたアカウントです。', signOut: 'サインアウト',
-    resetHelp: 'パスワードを忘れたときは、この PC で次のコマンドを実行してください。アカウントだけが消え、データはそのままです。開き直すとアカウントを作り直せます。',
   },
   en: {
     home: 'Portal home', up: 'Running', down: 'Not responding', starting: 'Starting', switchTitle: 'Switch to another service', register: 'Add service', settings: 'Settings',
@@ -105,7 +101,5 @@ window.I18N = {
     langHelp: 'The language of the screen. Saved in this browser only.',
     tSystem: 'System', tLight: 'Light', tDark: 'Dark', tGreen: 'Green', tPixel: 'Pixel',
     desktop: 'Desktop', showDesktop: 'Show desktop', newFolder: 'New folder', folderName: 'Folder name', rename: 'Rename', deleteFolder: 'Delete folder', arrangeIcons: 'Arrange icons', toDesktop: 'Move to desktop', folderEmpty: 'Empty. Drag icons here.', folderCount: '{n} icons', minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', fIcon: 'Desktop icon', iconAuto: 'Site icon', viewer: 'Browser', back: 'Back', forward: 'Forward', address: 'Address', findInPage: 'Find in page', findPrev: 'Previous', findNext: 'Next',
-    account: 'Account', signedInAs: 'Signed in as {name}. The account is kept on this PC only.', signOut: 'Sign out',
-    resetHelp: 'Forgot the password? Run this command on this PC. Only the account is removed, your data stays, and you can create the account again.',
   }
 };

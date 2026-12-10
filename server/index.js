@@ -9,20 +9,13 @@ import { Runner } from './runner.js';
 import { probe, iconOf, fetchImage } from './page.js';
 import { scanHttp, listListening } from './ports.js';
 import { processTable, guessLaunch, folderCommands, stillOurs } from './procs.js';
-import { createAuth } from './auth.js';
 import { takeKey, hasKey } from './key.js';
 
 const PORT = portFromArgs();
 const KEY = takeKey();
-if (!KEY && !process.argv.includes('--reset-password')) {
+if (!KEY) {
   console.error('docket opens only through its desktop app. In the docket folder, run: npm start');
   process.exit(1);
-}
-const auth = createAuth({ file: path.join(DATA_DIR, 'auth.json'), cookie: 'docket_portal_session', header: 'x-docket-portal' });
-
-if (process.argv.includes('--reset-password')) {
-  console.log(auth.reset() ? 'Removed the account. Open docket and create it again with setup code ' + auth.setupCode() + '.' : 'There is no account.');
-  process.exit(0);
 }
 
 // File modes do nothing on Windows: give the folder an ACL for this user only (its files inherit it).
@@ -102,8 +95,6 @@ function serveStatic(req, res, pathname) {
     res.writeHead(400, BASE_HEADERS);
     return res.end('Bad request');
   }
-  // Signed out, the app page is the sign-in page (its files are public; the API is not).
-  if (rel === 'index.html' && !auth.user(req)) rel = 'login.html';
   const file = path.resolve(WEB_DIR, rel);
   if (!file.startsWith(WEB_DIR + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404, BASE_HEADERS);
@@ -127,15 +118,12 @@ const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
 // ---------- API ----------
 async function api(req, res, url) {
-  // The API can run commands on this PC: only this page may call it. A custom header forces a
-  // CORS preflight that this server never approves, and a sent Origin must be ours.
+  // The API can run commands on this PC: only docket's page may call it. The key header (checked before)
+  // forces a CORS preflight that this server never approves, and a sent Origin must be ours.
   const origin = req.headers.origin;
-  if (!req.headers['x-docket-portal'] || (origin && !allowedOrigins.has(origin))) return send(res, 403, { error: 'forbidden' });
+  if (origin && !allowedOrigins.has(origin)) return send(res, 403, { error: 'forbidden' });
   // The desktop app checks that the server on its port is the one it started.
   if (url.pathname === '/api/hello' && req.method === 'GET') return send(res, 200, { name: 'docket' });
-  const signIn = await auth.route(req, res, url.pathname, () => readBody(req));
-  if (signIn) return send(res, signIn.status, signIn.body);
-  if (!auth.apiUser(req)) return send(res, 401, { error: 'signin' });
 
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
   const m = req.method;
@@ -256,10 +244,5 @@ server.on('error', (e) => {
   process.exit(1);
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  // Make the setup code before announcing the server, so it exists once the address is printed
-  const code = !auth.hasAccount() && auth.setupCode();
-  console.log(`docket portal: http://127.0.0.1:${PORT}`);
-  if (code) console.log(`Create the account: http://127.0.0.1:${PORT}/?setup=${code}`);
-});
+server.listen(PORT, '127.0.0.1', () => console.log(`docket portal: http://127.0.0.1:${PORT}`));
 
