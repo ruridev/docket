@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,6 +19,10 @@ function freePort() {
   });
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The key the desktop app would pass to the server it starts, and send with every request.
+const KEY = crypto.randomBytes(32).toString('hex');
+const keyed = (headers = {}) => ({ 'X-Docket-Key': KEY, ...headers });
+const startPortal = (port, dir, stdio = 'pipe', key = KEY) => spawn(process.execPath, [path.join(ROOT, 'server', 'index.js'), `--port=${port}`], { env: { ...process.env, DOCKET_PORTAL_DATA: dir, DOCKET_PORTAL_KEY: key }, stdio });
 
 let portal;
 let base;
@@ -31,7 +36,7 @@ const outside = [];
 // the session cookie and the API token.
 async function signUp(at, dir) {
   const code = fs.readFileSync(path.join(dir, 'setup-code'), 'utf8').trim();
-  const res = await fetch(at + '/api/auth/setup', { method: 'POST', headers: { 'X-Docket-Portal': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'alice', password: 'correct horse', code }) });
+  const res = await fetch(at + '/api/auth/setup', { method: 'POST', headers: keyed({ 'X-Docket-Portal': '1', 'Content-Type': 'application/json' }), body: JSON.stringify({ name: 'alice', password: 'correct horse', code }) });
   assert.equal(res.status, 200);
   return { cookie: res.headers.get('set-cookie').split(';')[0], token: (await res.json()).token };
 }
@@ -39,7 +44,7 @@ async function signUp(at, dir) {
 async function call(p, { method = 'GET', body, headers = {} } = {}) {
   const res = await fetch(base + p, {
     method,
-    headers: { 'X-Docket-Portal': token, Cookie: session, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+    headers: keyed({ 'X-Docket-Portal': token, Cookie: session, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }),
     body: body ? JSON.stringify(body) : undefined,
   });
   let data = null;
@@ -63,9 +68,9 @@ before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-portal-'));
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  portal = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js'), `--port=${port}`], { env: { ...process.env, DOCKET_PORTAL_DATA: dataDir }, stdio: 'pipe' });
+  portal = startPortal(port, dataDir);
   portal.stdout.on('data', (c) => { portalOut += c; });
-  await waitFor(async () => { try { return (await fetch(base + '/')).ok; } catch { return false; } }, 10000);
+  await waitFor(async () => { try { return (await fetch(base + '/', { headers: keyed() })).ok; } catch { return false; } }, 10000);
   await waitFor(async () => portalOut.includes('?setup='), 5000);
   ({ cookie: session, token } = await signUp(base, dataDir));
 });
@@ -77,27 +82,47 @@ after(async () => {
   portal.kill();
 });
 
+test('without the desktop app key every request is refused', async () => {
+  for (const p of ['/', '/app.js', '/api/services', '/api/hello']) {
+    const res = await fetch(base + p, { headers: { 'X-Docket-Portal': token, Cookie: session } });
+    assert.equal(res.status, 403, p);
+    assert.match(await res.text(), /desktop app/, p);
+  }
+  const wrong = await fetch(base + '/', { headers: { 'X-Docket-Key': crypto.randomBytes(32).toString('hex') } });
+  assert.equal(wrong.status, 403);
+  assert.equal((await call('/api/hello')).data.name, 'docket');
+});
+
+test('the server does not start without a key', async () => {
+  const p = startPortal(await freePort(), fs.mkdtempSync(path.join(os.tmpdir(), 'docket-portal-')), 'pipe', '');
+  let err = '';
+  p.stderr.on('data', (c) => { err += c; });
+  const code = await new Promise((r) => p.on('exit', r));
+  assert.equal(code, 1);
+  assert.match(err, /desktop app/);
+});
+
 test('the API refuses calls from other pages and hosts', async () => {
-  assert.equal((await fetch(base + '/api/services')).status, 403);
+  assert.equal((await fetch(base + '/api/services', { headers: keyed() })).status, 403);
   assert.equal((await call('/api/services', { headers: { Origin: 'http://evil.example' } })).status, 403);
   const status = await new Promise((resolve) => {
-    http.get(`${base}/api/services`, { headers: { Host: 'evil.example', 'X-Docket-Portal': '1' } }, (res) => { res.resume(); resolve(res.statusCode); });
+    http.get(`${base}/api/services`, { headers: keyed({ Host: 'evil.example', 'X-Docket-Portal': '1' }) }, (res) => { res.resume(); resolve(res.statusCode); });
   });
   assert.equal(status, 403);
-  const page = await fetch(base + '/');
+  const page = await fetch(base + '/', { headers: keyed() });
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.match(page.headers.get('content-security-policy'), /script-src 'self';/);
 });
 
 test('a malformed path answers 400, not a server error', async () => {
-  assert.equal((await fetch(base + '/%E0')).status, 400);
+  assert.equal((await fetch(base + '/%E0', { headers: keyed() })).status, 400);
 });
 
 test('signed out, the API answers 401 and the page is the sign-in page', async () => {
   assert.equal((await call('/api/services', { headers: { Cookie: '' } })).status, 401);
   assert.equal((await call('/api/services', { headers: { Cookie: 'docket_portal_session=YWxpY2U.9999999999999.forged' } })).status, 401);
-  assert.match(await (await fetch(base + '/')).text(), /login\.js/);
-  assert.match(await (await fetch(base + '/', { headers: { Cookie: session } })).text(), /app\.js/);
+  assert.match(await (await fetch(base + '/', { headers: keyed() })).text(), /login\.js/);
+  assert.match(await (await fetch(base + '/', { headers: keyed({ Cookie: session }) })).text(), /app\.js/);
   // The cookie alone (as another localhost port would get it) or with the plain header is not enough
   for (const h of ['1', 'x', '']) assert.equal((await call('/api/services', { headers: { 'X-Docket-Portal': h } })).status, h ? 401 : 403, h);
   assert.equal((await call('/api/auth/setup', { method: 'POST', body: { name: 'mallory', password: 'something long' } })).status, 409);
@@ -119,12 +144,12 @@ test('a saved run whose pid now belongs to another process is dropped, not stopp
   fs.writeFileSync(path.join(dir, 'services.json'), JSON.stringify({ services: [{ id: 'old', name: 'Old', url: 'http://127.0.0.1:1', folder: FIX, cmd: 'node web.js 1' }] }));
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ runs: { old: { pid: ext.pid, phase: 'running', startedAt: new Date().toISOString(), port: 1, procStart: 'Thu Jan  1 00:00:00 1970' } } }));
   const port = await freePort();
-  const p2 = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js'), `--port=${port}`], { env: { ...process.env, DOCKET_PORTAL_DATA: dir }, stdio: 'ignore' });
+  const p2 = startPortal(port, dir, 'ignore');
   try {
-    await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${port}/`)).ok; } catch { return false; } }, 10000);
+    await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${port}/`, { headers: keyed() })).ok; } catch { return false; } }, 10000);
     await waitFor(() => fs.existsSync(path.join(dir, 'setup-code')), 5000);
     const s = await signUp(`http://127.0.0.1:${port}`, dir);
-    const headers = { 'X-Docket-Portal': s.token, Cookie: s.cookie };
+    const headers = keyed({ 'X-Docket-Portal': s.token, Cookie: s.cookie });
     const list = await (await fetch(`http://127.0.0.1:${port}/api/services`, { headers })).json();
     assert.equal(list.services[0].run, null);
     await fetch(`http://127.0.0.1:${port}/api/services/old/stop`, { method: 'POST', headers });

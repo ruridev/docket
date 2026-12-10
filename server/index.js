@@ -10,8 +10,14 @@ import { probe, iconOf, fetchImage } from './page.js';
 import { scanHttp, listListening } from './ports.js';
 import { processTable, guessLaunch, folderCommands, stillOurs } from './procs.js';
 import { createAuth } from './auth.js';
+import { takeKey, hasKey } from './key.js';
 
 const PORT = portFromArgs();
+const KEY = takeKey();
+if (!KEY && !process.argv.includes('--reset-password')) {
+  console.error('docket opens only through its desktop app. In the docket folder, run: npm start');
+  process.exit(1);
+}
 const auth = createAuth({ file: path.join(DATA_DIR, 'auth.json'), cookie: 'docket_portal_session', header: 'x-docket-portal' });
 
 if (process.argv.includes('--reset-password')) {
@@ -112,6 +118,10 @@ function serveStatic(req, res, pathname) {
 const STATIC_FILE = path.join(ROOT, 'server', 'static.js');
 const STATIC_CMD = /["%$`!]/.test(STATIC_FILE) ? '' : `node "${STATIC_FILE}"`;
 
+// What a browser (or anything but the desktop app) gets.
+const NOT_DESKTOP = '<!doctype html><html lang="en"><meta charset="utf-8"><title>docket</title>'
+  + '<p>docket opens only in its desktop app. In the docket folder, run <code>npm start</code>.</p></html>';
+
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -121,6 +131,8 @@ async function api(req, res, url) {
   // CORS preflight that this server never approves, and a sent Origin must be ours.
   const origin = req.headers.origin;
   if (!req.headers['x-docket-portal'] || (origin && !allowedOrigins.has(origin))) return send(res, 403, { error: 'forbidden' });
+  // The desktop app checks that the server on its port is the one it started.
+  if (url.pathname === '/api/hello' && req.method === 'GET') return send(res, 200, { name: 'docket' });
   const signIn = await auth.route(req, res, url.pathname, () => readBody(req));
   if (signIn) return send(res, signIn.status, signIn.body);
   if (!auth.apiUser(req)) return send(res, 401, { error: 'signin' });
@@ -222,6 +234,10 @@ async function api(req, res, url) {
 
 const server = http.createServer(async (req, res) => {
   if (!allowedHosts.has(req.headers.host || '')) { res.writeHead(403); return res.end('Forbidden host'); }
+  if (!hasKey(req, KEY)) {
+    res.writeHead(403, { ...BASE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(NOT_DESKTOP);
+  }
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
@@ -235,7 +251,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is in use. Set DOCKET_PORTAL_PORT or pass --port=<n>.`);
+  if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is in use. Stop the program that holds it, or start docket with DOCKET_PORTAL_PORT set to another port.`);
   else console.error(e);
   process.exit(1);
 });

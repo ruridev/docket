@@ -13,8 +13,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node server/index.js",
-    "app": "npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop start",
+    "start": "npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop start",
     "test": "node --test \"test/*.test.js\""
   }
 }

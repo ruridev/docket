@@ -1,11 +1,13 @@
-// docket as a desktop app. It starts the docket server (unless one is already running on the port),
-// shows the page in its own window, and stops the server it started when the app quits. Registered
+// docket as a desktop app, the only way to open docket. It starts the docket server with a new random
+// key, shows the page in its own window (which sends the key with every request), and stops the server
+// when the app quits. The server answers nothing that lacks the key (server/key.js). Registered
 // tools open in <webview> elements: a webview is a page of its own, not a frame, so a tool that
 // forbids framing (X-Frame-Options, CSP frame-ancestors) still opens.
 'use strict';
 
 const { app, BrowserWindow, Menu, clipboard, dialog, session, shell } = require('electron');
 const { execFile, spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -14,6 +16,8 @@ const PORT = (() => {
   return Number.isInteger(v) && v > 0 && v < 65536 ? v : 4600;
 })();
 const ORIGIN = `http://127.0.0.1:${PORT}`;
+// The key of this start: only the server this app starts knows it, and only docket's window sends it.
+const KEY = crypto.randomBytes(32).toString('hex');
 // The browser window inside docket keeps its cookies on disk, apart from the tools, so a sign-in
 // (GitHub and the like) lasts across restarts.
 const VIEWER = 'persist:viewer';
@@ -79,10 +83,11 @@ async function pageMenu(wc, p) {
   Menu.buildFromTemplate(items).popup({ window: win });
 }
 
-// Is docket answering on the port? Its manifest names it, so another program on the port does not count.
+// Is the server this app started answering on the port? Another program there (an older docket too)
+// does not know the key, so it does not count.
 async function docketUp() {
   try {
-    const res = await fetch(`${ORIGIN}/manifest.webmanifest`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${ORIGIN}/api/hello`, { headers: { 'X-Docket-Key': KEY, 'X-Docket-Portal': '1' }, signal: AbortSignal.timeout(1500) });
     return res.ok && (await res.json()).name === 'docket';
   } catch { return false; }
 }
@@ -103,6 +108,7 @@ function realNode(env) {
 async function startServer() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
+  env.DOCKET_PORTAL_KEY = KEY;
   const node = await realNode(env);
   return new Promise((resolve, reject) => {
     server = spawn(node, [path.join(ROOT, 'server', 'index.js'), `--port=${PORT}`], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -119,8 +125,8 @@ async function startServer() {
     server.on('exit', (code) => { server = null; if (!win) reject(new Error(out.trim() || `The server stopped (code ${code}).`)); });
     const started = Date.now();
     (async function wait() {
-      if (await docketUp()) return resolve(first || ORIGIN);
       if (!server) return undefined;
+      if (await docketUp()) return resolve(first || ORIGIN);
       if (Date.now() - started > 20000) return reject(new Error(out.trim() || 'The server did not start.'));
       setTimeout(wait, 300);
     })();
@@ -198,8 +204,14 @@ if (!app.requestSingleInstanceLock()) {
     for (const ses of [session.defaultSession, session.fromPartition(VIEWER)]) {
       ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
     }
+    // docket's window sends the key with each of its requests to docket. Tools' webviews and the
+    // browser window are other web contents, so they never send it.
+    session.defaultSession.webRequest.onBeforeSendHeaders((d, cb) => {
+      if (win && d.webContentsId === win.webContents.id && isPortal(d.url)) d.requestHeaders['X-Docket-Key'] = KEY;
+      cb({ requestHeaders: d.requestHeaders });
+    });
     try {
-      createWindow(await docketUp() ? ORIGIN : await startServer());
+      createWindow(await startServer());
     } catch (e) {
       dialog.showErrorBox('docket', `docket could not start.\n\n${e.message}`);
       app.quit();

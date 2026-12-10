@@ -8,6 +8,7 @@ import { parseNetstat, parseLsof } from '../server/ports.js';
 import { titleOf, iconOf, probe } from '../server/page.js';
 import { validateService, validateDesktop, portOf } from '../server/store.js';
 import { parseTasklist, simplifyCommand, guessLaunch, folderCommands, projectRoot, descendants, safeCommand, startTimeOf, stillOurs } from '../server/procs.js';
+import { takeKey, hasKey } from '../server/key.js';
 import { serviceEnv, Runner, stoppable, isCompose } from '../server/runner.js';
 import { spawn } from 'node:child_process';
 
@@ -257,4 +258,20 @@ test('validateDesktop keeps icon cells and folders, and rejects bad ones', () =>
   assert.equal(validateDesktop({ folders: [{ id: 'f', name: '', items: [] }] }).error, 'desktop', 'a folder needs a name');
   assert.equal(validateDesktop({ folders: [{ id: 'f', name: 'x', items: ['folder:g'] }] }).error, 'desktop', 'no folder in a folder');
   assert.equal(validateDesktop({ folders: [{ id: 'f', name: 'x' }, { id: 'f', name: 'y' }] }).error, 'desktop', 'folder ids are unique');
+});
+
+test('takeKey accepts only a full key and removes it from the environment', () => {
+  const key = 'ab'.repeat(32);
+  const env = { DOCKET_PORTAL_KEY: key, PATH: 'p' };
+  assert.equal(takeKey(env), key);
+  assert.deepEqual(env, { PATH: 'p' });
+  for (const bad of ['', 'short', 'AB'.repeat(32), `${key}0`]) assert.equal(takeKey({ DOCKET_PORTAL_KEY: bad }), '', bad);
+});
+
+test('hasKey compares the request header with the key', () => {
+  const key = 'cd'.repeat(32);
+  assert.equal(hasKey({ headers: { 'x-docket-key': key } }, key), true);
+  assert.equal(hasKey({ headers: { 'x-docket-key': 'ce'.repeat(32) } }, key), false);
+  assert.equal(hasKey({ headers: {} }, key), false);
+  assert.equal(hasKey({ headers: { 'x-docket-key': '' } }, ''), false, 'no key means no access');
 });
