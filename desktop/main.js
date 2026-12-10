@@ -8,6 +8,7 @@
 const { app, BrowserWindow, Menu, clipboard, dialog, session, shell } = require('electron');
 const { execFile, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
+const link = require('./link.js');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -190,9 +191,14 @@ app.on('web-contents-created', (_, wc) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  // A second start (also a docket:// link on Windows and Linux) or a docket:// link on macOS only brings
+  // this window forward; the link and the arguments are never read.
+  const focus = () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } };
+  app.on('second-instance', link.linkHandler(focus));
+  app.on('open-url', link.linkHandler(focus));
 
   app.whenReady().then(async () => {
+    link.register(app);
     // Camera, microphone, location, notifications and the like: no page in this app gets them.
     // Tools' webviews share this session.
     for (const ses of [session.defaultSession, session.fromPartition(VIEWER)]) {

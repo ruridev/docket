@@ -39,6 +39,18 @@ To update, quit docket, run `git pull` and start it again. Your services are in 
 - Tools open inside their windows, even those that refuse to be embedded in a page, because the app shows each one as a page of its own.
 - Links that a tool opens in a new window, and pages other than docket, open in your default browser.
 
+## Opening docket from a browser
+
+A browser that opens docket's address gets a short page with an **Open the docket app** button (`docket://open`). It starts the app, or brings it to the front when it already runs. The link carries nothing the app reads: whatever follows `docket://` is ignored.
+
+Each `npm start` registers the link for the folder it runs from, so the button works once the app has been started from that folder, and again after you move the folder and start it from the new place.
+
+- **Windows**: registered for your user in `HKEY_CURRENT_USER\Software\Classes\docket`.
+- **Linux**: a `docket-desktop.desktop` file in `~/.local/share/applications` (or `$XDG_DATA_HOME/applications`), set as the handler of `docket://` with `xdg-settings`.
+- **macOS**: the scheme goes to Electron's own app bundle, because a run from the source folder has no app bundle of its own. While docket runs, the button brings it forward; when it is not running, the button may not start docket. Start it with `npm start`.
+
+If nothing happens, the browser may have blocked the link, or the app was never started from this folder: start it with `npm start` in the docket folder.
+
 ## Troubleshooting
 
 **A tool shows "Not responding".** Its server is not running, or it is on a different port than the registered address. Start it from docket, or fix the address.

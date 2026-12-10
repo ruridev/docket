@@ -110,8 +110,13 @@ const STATIC_FILE = path.join(ROOT, 'server', 'static.js');
 const STATIC_CMD = /["%$`!]/.test(STATIC_FILE) ? '' : `node "${STATIC_FILE}"`;
 
 // What a browser (or anything but the desktop app) gets.
-const NOT_DESKTOP = '<!doctype html><html lang="en"><meta charset="utf-8"><title>docket</title>'
-  + '<p>docket opens only in its desktop app. In the docket folder, run <code>npm start</code>.</p></html>';
+// docket://open starts the app or brings it forward (desktop/link.js); nothing in the link is read.
+const NOT_DESKTOP = `<!doctype html><html lang="en"><meta charset="utf-8"><title>docket</title>
+<body style="font:16px/1.5 system-ui,sans-serif;max-width:34em;margin:4em auto;padding:0 1em">
+<h1 style="font-size:1.4em">docket opens in its desktop app</h1>
+<p><a href="docket://open" style="display:inline-block;padding:.5em 1.2em;border-radius:6px;background:#1f6feb;color:#fff;text-decoration:none">Open the docket app</a></p>
+<p style="color:#59636e">Nothing happened? Start it with <code>npm start</code> in the docket folder. The button works once the app has been started from that folder.</p>
+</body></html>`;
 
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));

@@ -73,7 +73,10 @@ test('without the desktop app key every request is refused', async () => {
   for (const p of ['/', '/app.js', '/api/services', '/api/hello']) {
     const res = await fetch(base + p);
     assert.equal(res.status, 403, p);
-    assert.match(await res.text(), /desktop app/, p);
+    const page = await res.text();
+    assert.match(page, /desktop app/, p);
+    assert.match(page, /href="docket:\/\/open"/, p);
+    assert.match(page, /npm start/, p);
   }
   const wrong = await fetch(base + '/', { headers: { 'X-Docket-Key': crypto.randomBytes(32).toString('hex') } });
   assert.equal(wrong.status, 403);
