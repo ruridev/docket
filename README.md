@@ -9,11 +9,11 @@
 docket is a desktop app for the web tools you run on your own PC. Register a local web app once, then open it, start it and stop it from the same place, instead of keeping a terminal and a browser tab open for each one.
 
 - **Open** any registered tool from its icon on the docket desktop, in a window you can move, resize and keep open next to others.
-- **Start and stop** a tool's server from the page. docket runs your own command in your own folder, unchanged.
+- **Start, stop and restart** a tool's server from the page. docket runs your own command in your own folder, unchanged.
 - **Find** the web servers already running on your PC, and fill in their folder and start command for you.
 - **Watch ports**: see what is running, what is not responding, and which program holds a port before you start something on it.
 
-It works with any local web app, such as a Vite dev server or a Python app. docket opens only as its desktop app (Electron), which starts docket's local server and shows each tool inside a window; a browser can't open docket.
+It works with any local web app, such as a Vite dev server or a Python app. docket opens only as its desktop app (Electron), which starts docket's local server and shows each tool inside a window. A browser that opens docket's address gets only a button that opens the app ([details](docs/setup.md#opening-docket-from-a-browser)).
 
 ## Getting started
 
