@@ -1,6 +1,6 @@
 {
   "name": "docket",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -13,7 +13,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node server/index.js",
+    "start": "npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop start",
     "test": "node --test \"test/*.test.js\""
   }
 }

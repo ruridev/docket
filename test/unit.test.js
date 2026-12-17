@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { parseNetstat, parseLsof } from '../server/ports.js';
-import { titleOf, iconOf, blocksFraming, probe } from '../server/page.js';
-import { validateService, portOf } from '../server/store.js';
+import { titleOf, iconOf, probe } from '../server/page.js';
+import { validateService, validateDesktop, portOf, isOwnAddress } from '../server/store.js';
 import { parseTasklist, simplifyCommand, guessLaunch, folderCommands, projectRoot, descendants, safeCommand, startTimeOf, stillOurs } from '../server/procs.js';
+import { takeKey, hasKey } from '../server/key.js';
 import { serviceEnv, Runner, stoppable, isCompose } from '../server/runner.js';
 import { spawn } from 'node:child_process';
 
@@ -20,14 +21,14 @@ test('parseNetstat keeps only listening TCP rows, in any language', () => {
   const text = [
     '  Proto  Local Address          Foreign Address        State           PID',
     '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       2424',
-    '  TCP    127.0.0.1:4649         0.0.0.0:0              ABHOEREN        100',
-    '  TCP    127.0.0.1:50000        127.0.0.1:4649         ESTABLISHED     7',
+    '  TCP    127.0.0.1:3000         0.0.0.0:0              ABHOEREN        100',
+    '  TCP    127.0.0.1:50000        127.0.0.1:3000         ESTABLISHED     7',
     '  TCP    [::1]:5173             [::]:0                 LISTENING       200',
     '  UDP    0.0.0.0:5353           *:*                                    9',
   ].join('\r\n');
   assert.deepEqual(parseNetstat(text), [
     { host: '0.0.0.0', port: 135, pid: 2424 },
-    { host: '127.0.0.1', port: 4649, pid: 100 },
+    { host: '127.0.0.1', port: 3000, pid: 100 },
     { host: '::1', port: 5173, pid: 200 },
   ]);
 });
@@ -51,20 +52,13 @@ test('titleOf and iconOf read the page head', () => {
   assert.equal(titleOf(html), 'My & App');
   assert.equal(iconOf(html, 'http://localhost:3000'), 'http://localhost:3000/static/i.png');
   assert.equal(iconOf('<link rel="icon" href="data:image/svg+xml,%3Csvg%3E">', 'http://x:1'), 'data:image/svg+xml,%3Csvg%3E');
-  assert.equal(iconOf('<p>no icon</p>', 'http://localhost:8765'), 'http://localhost:8765/favicon.ico');
+  assert.equal(iconOf('<p>no icon</p>', 'http://localhost:8080'), 'http://localhost:8080/favicon.ico');
   // Only web and image data URLs: anything else falls back to /favicon.ico
   // Icons on another host would tell that host you opened the portal: only the page's own origin
   for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'https://cdn.example/i.png', '//cdn.example/i.png', 'http://localhost:4000/i.png']) {
     assert.equal(iconOf(`<link rel="icon" href="${bad}">`, 'http://localhost:3000'), 'http://localhost:3000/favicon.ico', bad);
   }
-  assert.equal(iconOf('<link href="icon.svg" rel="icon" type="image/svg+xml">', 'http://127.0.0.1:8765'), 'http://127.0.0.1:8765/icon.svg');
-});
-
-test('blocksFraming spots X-Frame-Options and frame-ancestors', () => {
-  assert.equal(blocksFraming({}), false);
-  assert.equal(blocksFraming({ 'x-frame-options': 'DENY' }), true);
-  assert.equal(blocksFraming({ 'content-security-policy': "default-src 'self'; frame-ancestors 'none'" }), true);
-  assert.equal(blocksFraming({ 'content-security-policy': 'frame-ancestors http://localhost:*' }), false);
+  assert.equal(iconOf('<link href="icon.svg" rel="icon" type="image/svg+xml">', 'http://127.0.0.1:8080'), 'http://127.0.0.1:8080/icon.svg');
 });
 
 test('validateService checks name, address and folder', () => {
@@ -72,8 +66,10 @@ test('validateService checks name, address and folder', () => {
   assert.equal(validateService({ name: 'a', url: 'localhost:1' }).error, 'url');
   assert.equal(validateService({ name: 'a', url: 'ftp://x' }).error, 'url');
   assert.equal(validateService({ name: 'a', url: 'http://localhost:1', folder: 'rel/dir' }).error, 'folder');
-  const v = validateService({ name: ' A ', url: 'http://localhost:4649/', folder: '', cmd: 'npm start' }).value;
-  assert.deepEqual(v, { name: 'A', url: 'http://localhost:4649', desc: '', folder: '', cmd: '' });
+  const v = validateService({ name: ' A ', url: 'http://localhost:3000/', folder: '', cmd: 'npm start' }).value;
+  assert.deepEqual(v, { name: 'A', url: 'http://localhost:3000', desc: '', folder: '', cmd: '', glyph: '' });
+  assert.equal(validateService({ name: 'a', url: 'http://localhost:1', glyph: 'music' }).value.glyph, 'music');
+  assert.equal(validateService({ name: 'a', url: 'http://localhost:1', glyph: '<svg>' }).error, 'glyph');
   assert.equal(portOf('http://localhost'), 80);
   assert.equal(portOf('https://127.0.0.1:8443/x'), 8443);
 });
@@ -101,6 +97,23 @@ test('guessLaunch walks up to the package manager', () => {
   assert.equal(plain.cmd, 'python main.py');
   assert.deepEqual([...descendants(table, 1)].sort(), [1, 2, 3]);
   assert.equal(projectRoot(path.join(dir, 'agent')), dir);
+});
+
+test('guessLaunch keeps --watch when a node watcher runs the server', () => {
+  const node = '"C:\\nodejs\\node.exe"';
+  const table = [
+    { pid: 1, ppid: 0, name: 'node.exe', cmd: 'node  --watch server.js', cwd: os.tmpdir() },
+    { pid: 2, ppid: 1, name: 'node.exe', cmd: `${node} --watch server.js`, cwd: os.tmpdir() },
+    { pid: 3, ppid: 2, name: 'node.exe', cmd: `${node} server.js`, cwd: os.tmpdir() },
+    { pid: 4, ppid: 0, name: 'node.exe', cmd: `${node} --watch --watch-path=src other.js`, cwd: os.tmpdir() },
+    { pid: 5, ppid: 4, name: 'node.exe', cmd: `${node} server.js`, cwd: os.tmpdir() },
+    { pid: 6, ppid: 0, name: 'node.exe', cmd: '/usr/bin/node /x/npm-cli.js run dev', cwd: os.tmpdir() },
+    { pid: 7, ppid: 6, name: 'node.exe', cmd: `${node} --watch server.js`, cwd: os.tmpdir() },
+    { pid: 8, ppid: 7, name: 'node.exe', cmd: `${node} server.js`, cwd: os.tmpdir() },
+  ];
+  assert.equal(guessLaunch(table, 3).cmd, 'node --watch server.js');
+  assert.equal(guessLaunch(table, 5).cmd, 'node server.js');
+  assert.equal(guessLaunch(table, 8).cmd, 'npm run dev');
 });
 
 test('folderCommands lists scripts with the right package manager', () => {
@@ -234,4 +247,63 @@ test('info only reads; forgetEnded drops ended runs but keeps a failed start', (
   assert.equal(writes, 0);
   runner.forgetEnded();
   assert.deepEqual(Object.keys(runs).sort(), ['failed', 'live']);
+});
+
+test('validateDesktop keeps icon cells and folders, and rejects bad ones', () => {
+  const v = validateDesktop({ cells: { abc: { c: 0, r: 2 }, 'sys:add': { c: 1, r: 0 }, 'folder:f1': { c: 2, r: 0 } }, folders: [{ id: 'f1', name: ' Tools ', items: ['abc', 'abc', 'sys:list'] }] }).value;
+  assert.deepEqual(v, { cells: { abc: { c: 0, r: 2 }, 'sys:add': { c: 1, r: 0 }, 'folder:f1': { c: 2, r: 0 } }, folders: [{ id: 'f1', name: 'Tools', items: ['abc', 'sys:list'] }] });
+  assert.deepEqual(validateDesktop({}).value, { cells: {}, folders: [] });
+  assert.equal(validateDesktop({ cells: { a: { c: -1, r: 0 } } }).error, 'desktop');
+  assert.equal(validateDesktop({ cells: { 'a b': { c: 0, r: 0 } } }).error, 'desktop');
+  assert.equal(validateDesktop({ folders: [{ id: 'f', name: '', items: [] }] }).error, 'desktop', 'a folder needs a name');
+  assert.equal(validateDesktop({ folders: [{ id: 'f', name: 'x', items: ['folder:g'] }] }).error, 'desktop', 'no folder in a folder');
+  assert.equal(validateDesktop({ folders: [{ id: 'f', name: 'x' }, { id: 'f', name: 'y' }] }).error, 'desktop', 'folder ids are unique');
+});
+
+test('takeKey accepts only a full key and removes it from the environment', () => {
+  const key = 'ab'.repeat(32);
+  const env = { DOCKET_PORTAL_KEY: key, PATH: 'p' };
+  assert.equal(takeKey(env), key);
+  assert.deepEqual(env, { PATH: 'p' });
+  for (const bad of ['', 'short', 'AB'.repeat(32), `${key}0`]) assert.equal(takeKey({ DOCKET_PORTAL_KEY: bad }), '', bad);
+});
+
+test('hasKey compares the request header with the key', () => {
+  const key = 'cd'.repeat(32);
+  assert.equal(hasKey({ headers: { 'x-docket-key': key } }, key), true);
+  assert.equal(hasKey({ headers: { 'x-docket-key': 'ce'.repeat(32) } }, key), false);
+  assert.equal(hasKey({ headers: {} }, key), false);
+  assert.equal(hasKey({ headers: { 'x-docket-key': '' } }, ''), false, 'no key means no access');
+});
+
+test('restart gives up with port_busy when the port stays taken, and never starts', async () => {
+  const store = { get: () => ({ id: 'x', url: 'http://127.0.0.1:5', folder: os.tmpdir(), cmd: 'node x.js' }) };
+  const runner = new Runner(store, os.tmpdir(), { restartWaitMs: 300 });
+  const calls = [];
+  runner.stop = async () => { calls.push('stop'); return { ok: true }; };
+  runner.start = async () => { calls.push('start'); return { ok: true }; };
+  runner.portBusy = async () => true;
+  assert.deepEqual(await runner.restart('x'), { error: 'port_busy', port: 5, seconds: 0 });
+  assert.deepEqual(calls, ['stop']);
+  assert.equal(runner.restarting.has('x'), false);
+  runner.portBusy = async () => false;
+  assert.deepEqual(await runner.restart('x'), { ok: true });
+  assert.deepEqual(calls, ['stop', 'stop', 'start']);
+});
+
+test('restart stops at a failed stop', async () => {
+  const store = { get: () => ({ id: 'x', url: 'http://127.0.0.1:5', folder: os.tmpdir(), cmd: 'node x.js' }) };
+  const runner = new Runner(store, os.tmpdir());
+  runner.stop = async () => ({ error: 'not_stoppable' });
+  runner.start = async () => assert.fail('started after a failed stop');
+  assert.deepEqual(await runner.restart('x'), { error: 'not_stoppable' });
+});
+
+test("isOwnAddress is docket's port on this PC only", () => {
+  assert.equal(isOwnAddress('http://127.0.0.1:4600', 4600), true);
+  assert.equal(isOwnAddress('http://localhost:4600/x', 4600), true);
+  assert.equal(isOwnAddress('http://[::1]:4600', 4600), true);
+  assert.equal(isOwnAddress('http://127.0.0.1:4601', 4600), false);
+  assert.equal(isOwnAddress('http://example.com:4600', 4600), false);
+  assert.equal(isOwnAddress('not a url', 4600), false);
 });

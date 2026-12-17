@@ -4,19 +4,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ROOT, DATA_DIR, LOG_DIR, WEB_DIR, portFromArgs } from './paths.js';
-import { Store, validateService, portOf } from './store.js';
+import { Store, validateService, validateDesktop, portOf, isOwnAddress } from './store.js';
 import { Runner } from './runner.js';
-import { probe, iconOf, blocksFraming } from './page.js';
+import { probe, iconOf, fetchImage } from './page.js';
 import { scanHttp, listListening } from './ports.js';
 import { processTable, guessLaunch, folderCommands, stillOurs } from './procs.js';
-import { createAuth } from './auth.js';
+import { takeKey, hasKey } from './key.js';
 
 const PORT = portFromArgs();
-const auth = createAuth({ file: path.join(DATA_DIR, 'auth.json'), cookie: 'docket_portal_session', header: 'x-docket-portal' });
-
-if (process.argv.includes('--reset-password')) {
-  console.log(auth.reset() ? 'Removed the account. Open docket and create it again with setup code ' + auth.setupCode() + '.' : 'There is no account.');
-  process.exit(0);
+const KEY = takeKey();
+if (!KEY) {
+  console.error('docket opens only through its desktop app. In the docket folder, run: npm start');
+  process.exit(1);
 }
 
 // File modes do nothing on Windows: give the folder an ACL for this user only (its files inherit it).
@@ -46,7 +45,7 @@ for (const [id, r] of Object.entries(store.runs)) {
 }
 
 // Page facts (icon, framing) change rarely; keep them for a while.
-const pageCache = new Map(); // url -> { at, icon, framable }
+const pageCache = new Map(); // url -> { at, icon }
 const PAGE_TTL = 10 * 60_000;
 
 async function serviceStatus(s) {
@@ -57,17 +56,20 @@ async function serviceStatus(s) {
   if (res.ok && (!page || Date.now() - page.at > PAGE_TTL)) {
     const full = await probe(s.url, { timeout: 2500, wantBody: true });
     if (full.ok && full.status < 400) {
-      page = { at: Date.now(), icon: iconOf(full.body, s.url), framable: !blocksFraming(full.headers) };
+      page = { at: Date.now(), icon: iconOf(full.body, s.url) };
       pageCache.set(s.url, page);
+      // Keep the picture itself, so the icon still shows when the tool is stopped.
+      const image = await fetchImage(page.icon);
+      if (image) store.setIcon(s.id, image);
     }
   }
-  return { ...s, port: portOf(s.url), up: res.ok, icon: page?.icon || '', framable: page ? page.framable : true, run: runner.info(s.id) };
+  return { ...s, port: portOf(s.url), up: res.ok, icon: store.getIcon(s.id) || page?.icon || '', run: runner.info(s.id), restarting: runner.restarting.has(s.id), self: isOwnAddress(s.url, PORT) };
 }
 
 // ---------- HTTP plumbing ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.json': 'application/json' };
-// Scripts and styles only from this server. Registered tools are framed from their own address, and so are
-// their icons (iconOf keeps only the tool's own origin)
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.json': 'application/json', '.png': 'image/png' };
+// Scripts and styles only from this server. In the desktop app registered tools open in webviews from their
+// own address, and their icons come from there too (iconOf keeps only the tool's own origin)
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data:; frame-src http: https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const BASE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer' };
 
@@ -93,8 +95,6 @@ function serveStatic(req, res, pathname) {
     res.writeHead(400, BASE_HEADERS);
     return res.end('Bad request');
   }
-  // Signed out, the app page is the sign-in page (its files are public; the API is not).
-  if (rel === 'index.html' && !auth.user(req)) rel = 'login.html';
   const file = path.resolve(WEB_DIR, rel);
   if (!file.startsWith(WEB_DIR + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404, BASE_HEADERS);
@@ -109,18 +109,26 @@ function serveStatic(req, res, pathname) {
 const STATIC_FILE = path.join(ROOT, 'server', 'static.js');
 const STATIC_CMD = /["%$`!]/.test(STATIC_FILE) ? '' : `node "${STATIC_FILE}"`;
 
+// What a browser (or anything but the desktop app) gets.
+// docket://open starts the app or brings it forward (desktop/link.js); nothing in the link is read.
+const NOT_DESKTOP = `<!doctype html><html lang="en"><meta charset="utf-8"><title>docket</title>
+<body style="font:16px/1.5 system-ui,sans-serif;max-width:34em;margin:4em auto;padding:0 1em">
+<h1 style="font-size:1.4em">docket opens in its desktop app</h1>
+<p><a href="docket://open" style="display:inline-block;padding:.5em 1.2em;border-radius:6px;background:#1f6feb;color:#fff;text-decoration:none">Open the docket app</a></p>
+<p style="color:#59636e">Nothing happened? Start it with <code>npm start</code> in the docket folder. The button works once the app has been started from that folder.</p>
+</body></html>`;
+
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
 // ---------- API ----------
 async function api(req, res, url) {
-  // The API can run commands on this PC: only this page may call it. A custom header forces a
-  // CORS preflight that this server never approves, and a sent Origin must be ours.
+  // The API can run commands on this PC: only docket's page may call it. The key header (checked before)
+  // forces a CORS preflight that this server never approves, and a sent Origin must be ours.
   const origin = req.headers.origin;
-  if (!req.headers['x-docket-portal'] || (origin && !allowedOrigins.has(origin))) return send(res, 403, { error: 'forbidden' });
-  const signIn = await auth.route(req, res, url.pathname, () => readBody(req));
-  if (signIn) return send(res, signIn.status, signIn.body);
-  if (!auth.apiUser(req)) return send(res, 401, { error: 'signin' });
+  if (origin && !allowedOrigins.has(origin)) return send(res, 403, { error: 'forbidden' });
+  // The desktop app checks that the server on its port is the one it started.
+  if (url.pathname === '/api/hello' && req.method === 'GET') return send(res, 200, { name: 'docket' });
 
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
   const m = req.method;
@@ -134,6 +142,7 @@ async function api(req, res, url) {
     if (m === 'POST') {
       const v = validateService(await readBody(req));
       if (v.error) return send(res, 400, { error: v.error });
+      if (isOwnAddress(v.value.url, PORT)) return send(res, 400, { error: 'own_address' });
       return send(res, 201, { service: store.add(v.value) });
     }
   }
@@ -146,6 +155,7 @@ async function api(req, res, url) {
     if (!action && m === 'PUT') {
       const v = validateService(await readBody(req));
       if (v.error) return send(res, 400, { error: v.error });
+      if (isOwnAddress(v.value.url, PORT)) return send(res, 400, { error: 'own_address' });
       if (v.value.url !== s.url) runner.clearMoved(id);
       return send(res, 200, { service: store.update(id, v.value) });
     }
@@ -157,10 +167,19 @@ async function api(req, res, url) {
     }
     if (action === 'start' && m === 'POST') {
       const body = await readBody(req);
-      pageCache.delete(store.get(id)?.url); // a restart may change its icon or framing
+      pageCache.delete(store.get(id)?.url); // a restart may change its icon
       const r = await runner.start(id, { stopOwner: !!body.stopOwner });
       if (r.conflict) return send(res, 409, r);
       if (r.error) return send(res, 400, r);
+      return send(res, 200, r);
+    }
+    // docket itself is restarted from its menu (desktop app), never started or stopped as a service.
+    if (['start', 'stop', 'restart'].includes(action) && isOwnAddress(s.url, PORT)) return send(res, 400, { error: 'own_address' });
+    if (action === 'restart' && m === 'POST') {
+      pageCache.delete(s.url); // a restart may change its icon
+      const r = await runner.restart(id);
+      if (r.conflict) return send(res, 409, r);
+      if (r.error) return send(res, r.error === 'restarting' ? 409 : 400, r);
       return send(res, 200, r);
     }
     if (action === 'stop' && m === 'POST') {
@@ -173,6 +192,17 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true });
     }
     if (action === 'log' && m === 'GET') return send(res, 200, { log: runner.tail(id, Number(url.searchParams.get('lines')) || 40) });
+  }
+
+  // Icon places and folders on the desktop, kept here so every browser (and the desktop app) shows the same.
+  if (parts[0] === 'desktop' && parts.length === 1) {
+    if (m === 'GET') return send(res, 200, { desktop: store.getDesktop() });
+    if (m === 'PUT') {
+      const v = validateDesktop(await readBody(req));
+      if (v.error) return send(res, 400, { error: v.error });
+      store.setDesktop(v.value);
+      return send(res, 200, { desktop: v.value });
+    }
   }
 
   if (parts[0] === 'scan' && m === 'GET') {
@@ -208,6 +238,10 @@ async function api(req, res, url) {
 
 const server = http.createServer(async (req, res) => {
   if (!allowedHosts.has(req.headers.host || '')) { res.writeHead(403); return res.end('Forbidden host'); }
+  if (!hasKey(req, KEY)) {
+    res.writeHead(403, { ...BASE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(NOT_DESKTOP);
+  }
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
@@ -221,15 +255,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is in use. Set DOCKET_PORTAL_PORT or pass --port=<n>.`);
+  if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is in use. Stop the program that holds it, or start docket with DOCKET_PORTAL_PORT set to another port.`);
   else console.error(e);
   process.exit(1);
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  // Make the setup code before announcing the server, so it exists once the address is printed
-  const code = !auth.hasAccount() && auth.setupCode();
-  console.log(`docket portal: http://127.0.0.1:${PORT}`);
-  if (code) console.log(`Create the account: http://127.0.0.1:${PORT}/?setup=${code}`);
-});
+server.listen(PORT, '127.0.0.1', () => console.log(`docket portal: http://127.0.0.1:${PORT}`));
 
